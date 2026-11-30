@@ -1,0 +1,191 @@
+import { FLOATS_PER_PARTICLE } from '../abi';
+import { createProgram, createTarget, deleteTarget, type Program, type RenderTarget } from './gl';
+import { BACKGROUND_FS, COMPOSITE_FS, FADE_FS, FULLSCREEN_VS, POINTS_FS, POINTS_VS } from './shaders';
+
+export interface FrameParams {
+  particles: Float32Array;
+  particleCount: number;
+  worldWidth: number;
+  worldHeight: number;
+  time: number;
+  player: { x: number; y: number; radius: number; visibility: number; blink: number; ready: boolean };
+  /** `MAX_RINGS * 4` floats: x, y, radius, strength. */
+  rings: Float32Array;
+  energy: number;
+  danger: number;
+  pulse: number;
+  flash: number;
+  aberration: number;
+  shakeX: number;
+  shakeY: number;
+  /** Fraction of last frame's trails kept this frame (0..1). */
+  persistence: number;
+}
+
+/** Background is soft, so it renders at a fraction of the screen resolution. */
+const BACKGROUND_SCALE = 0.5;
+
+export class Renderer {
+  readonly hdr: boolean;
+  private readonly gl: WebGL2RenderingContext;
+  private background!: Program;
+  private fade!: Program;
+  private points!: Program;
+  private composite!: Program;
+  private emptyVao!: WebGLVertexArrayObject;
+  private particleVao!: WebGLVertexArrayObject;
+  private particleBuffer!: WebGLBuffer;
+  private bgTarget: RenderTarget | null = null;
+  private trailTarget: RenderTarget | null = null;
+  private maxPointSize = 64;
+  private width = 0;
+  private height = 0;
+  private lost = false;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 is not available in this browser.');
+    this.gl = gl;
+    this.hdr = gl.getExtension('EXT_color_buffer_float') !== null;
+    this.init();
+
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = false;
+      this.bgTarget = null;
+      this.trailTarget = null;
+      this.init();
+      this.allocateTargets();
+    });
+  }
+
+  private init(): void {
+    const gl = this.gl;
+    this.background = createProgram(gl, FULLSCREEN_VS, BACKGROUND_FS, 'background');
+    this.fade = createProgram(gl, FULLSCREEN_VS, FADE_FS, 'fade');
+    this.points = createProgram(gl, POINTS_VS, POINTS_FS, 'points');
+    this.composite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, 'composite');
+
+    this.emptyVao = gl.createVertexArray()!;
+    this.particleVao = gl.createVertexArray()!;
+    this.particleBuffer = gl.createBuffer()!;
+    gl.bindVertexArray(this.particleVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, FLOATS_PER_PARTICLE * 4, 0);
+    gl.bindVertexArray(null);
+
+    const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null;
+    this.maxPointSize = range?.[1] ?? 64;
+  }
+
+  /** Sizes the drawing buffer to `cssWidth x cssHeight` at `dpr` device pixels each. */
+  resize(cssWidth: number, cssHeight: number, dpr: number): void {
+    const w = Math.max(1, Math.round(cssWidth * dpr));
+    const h = Math.max(1, Math.round(cssHeight * dpr));
+    if (w === this.width && h === this.height) return;
+    this.width = w;
+    this.height = h;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.allocateTargets();
+  }
+
+  private allocateTargets(): void {
+    const gl = this.gl;
+    deleteTarget(gl, this.bgTarget);
+    deleteTarget(gl, this.trailTarget);
+    const bw = Math.max(1, Math.round(this.width * BACKGROUND_SCALE));
+    const bh = Math.max(1, Math.round(this.height * BACKGROUND_SCALE));
+    this.bgTarget = createTarget(gl, bw, bh, false);
+    this.trailTarget = createTarget(gl, this.width, this.height, this.hdr);
+  }
+
+  render(f: FrameParams): void {
+    const gl = this.gl;
+    const bg = this.bgTarget;
+    const trails = this.trailTarget;
+    if (this.lost || !bg || !trails) return;
+    const scale = this.width / f.worldWidth;
+
+    // 1. Background aurora (half resolution, no blending).
+    gl.bindVertexArray(this.emptyVao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bg.framebuffer);
+    gl.viewport(0, 0, bg.width, bg.height);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.background.program);
+    gl.uniform2f(this.background.uniform('uRes'), bg.width, bg.height);
+    gl.uniform1f(this.background.uniform('uTime'), f.time);
+    gl.uniform1f(this.background.uniform('uEnergy'), f.energy);
+    gl.uniform1f(this.background.uniform('uDanger'), f.danger);
+    gl.uniform1f(this.background.uniform('uPulse'), f.pulse);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 2. Fade last frame's trails.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trails.framebuffer);
+    gl.viewport(0, 0, trails.width, trails.height);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.fade.program);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ZERO, gl.SRC_COLOR); // dst *= persistence
+    const p = f.persistence;
+    gl.uniform4f(this.fade.uniform('uColor'), p, p, p, p);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!this.hdr) {
+      // 8-bit targets cannot decay below 1/255 by multiplication alone; a tiny
+      // subtraction clears the residue that would otherwise ghost forever.
+      gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const s = 1.5 / 255;
+      gl.uniform4f(this.fade.uniform('uColor'), s, s, s, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.blendEquation(gl.FUNC_ADD);
+    }
+
+    // 3. Particles, additive. The data is a view straight into wasm memory.
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(this.points.program);
+    gl.uniform2f(this.points.uniform('uWorld'), f.worldWidth, f.worldHeight);
+    gl.uniform1f(this.points.uniform('uScale'), scale);
+    gl.uniform1f(this.points.uniform('uMaxPoint'), this.maxPointSize);
+    gl.bindVertexArray(this.particleVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, f.particles.subarray(0, f.particleCount * FLOATS_PER_PARTICLE), gl.STREAM_DRAW);
+    gl.drawArrays(gl.POINTS, 0, f.particleCount);
+
+    // 4. Composite to the screen.
+    gl.bindVertexArray(this.emptyVao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.disable(gl.BLEND);
+    const c = this.composite;
+    gl.useProgram(c.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, bg.texture);
+    gl.uniform1i(c.uniform('uBackground'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, trails.texture);
+    gl.uniform1i(c.uniform('uTrails'), 1);
+    gl.uniform2f(c.uniform('uRes'), this.width, this.height);
+    gl.uniform1f(c.uniform('uScale'), scale);
+    gl.uniform1f(c.uniform('uTime'), f.time);
+    gl.uniform2f(c.uniform('uShake'), f.shakeX, f.shakeY);
+    gl.uniform1f(c.uniform('uFlash'), f.flash);
+    gl.uniform1f(c.uniform('uAberration'), f.aberration);
+    gl.uniform4fv(c.uniform('uRings'), f.rings);
+    gl.uniform4f(c.uniform('uPlayer'), f.player.x, f.player.y, f.player.radius, f.player.visibility);
+    gl.uniform1f(c.uniform('uBlink'), f.player.blink);
+    gl.uniform1f(c.uniform('uReady'), f.player.ready ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}

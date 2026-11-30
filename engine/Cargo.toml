@@ -1,0 +1,16 @@
+[package]
+name = "driftlight-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic particle-field simulation core for Driftlight, compiled to WebAssembly."
+license = "MIT"
+authors = ["BontoJamesRod"]
+repository = "https://github.com/BontoJamesRod/game"
+publish = false
+
+[lib]
+# cdylib -> the .wasm module the browser loads; rlib -> native tests and benchmarks.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Intentionally none: the engine is plain Rust with a hand-written C ABI.

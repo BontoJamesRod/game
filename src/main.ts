@@ -1,0 +1,60 @@
+import './styles.css';
+import wasmUrl from './generated/driftlight_engine.wasm?url';
+import { Sound } from './audio';
+import { Engine } from './engine';
+import { Game } from './game';
+import { Hud } from './hud';
+import { Renderer } from './renderer/renderer';
+import { particleBudget, randomSeed, readNumberParam } from './util';
+
+function viewport() {
+  return {
+    width: Math.max(1, window.innerWidth),
+    height: Math.max(1, window.innerHeight),
+    // Cap at 2x: beyond that the extra pixels cost more than they show.
+    dpr: Math.min(window.devicePixelRatio || 1, 2),
+  };
+}
+
+async function boot(): Promise<void> {
+  const hud = new Hud();
+  try {
+    const canvas = document.getElementById('stage') as HTMLCanvasElement;
+    const { width, height, dpr } = viewport();
+    const params = location.search;
+    const capacity = particleBudget(width, height, {
+      override: readNumberParam(params, 'particles'),
+      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    });
+
+    const renderer = new Renderer(canvas);
+    const engine = await Engine.load(wasmUrl, { seed: randomSeed(), width, height, capacity });
+    const game = new Game(engine, renderer, hud, new Sound(), canvas, {
+      width,
+      height,
+      dpr,
+      debug: new URLSearchParams(params).has('debug'),
+    });
+    hud.setParticleCount(engine.particleCount);
+
+    let pending = false;
+    window.addEventListener('resize', () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        const v = viewport();
+        game.resize(v.width, v.height, v.dpr);
+      });
+    });
+
+    game.run();
+    document.body.classList.add('ready');
+  } catch (err) {
+    console.error(err);
+    const message = err instanceof Error ? err.message : String(err);
+    hud.fatal(message);
+  }
+}
+
+void boot();

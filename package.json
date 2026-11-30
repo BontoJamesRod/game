@@ -1,0 +1,35 @@
+{
+  "name": "driftlight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An abstract survival game: a Rust/WebAssembly particle simulation rendered with WebGL2.",
+  "license": "MIT",
+  "author": "BontoJamesRod",
+  "homepage": "https://bontojamesrod.github.io/game/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BontoJamesRod/game.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run build:wasm && vite",
+    "build": "npm run build:wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:wasm && vitest run",
+    "test:engine": "cargo test",
+    "bench": "cargo run --release --example bench -p driftlight-engine"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "4.1.12"
+  },
+  "packageManager": "npm@11.6.2"
+}

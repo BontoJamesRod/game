@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Driftlight</title>
+    <meta
+      name="description"
+      content="Steer a point of light through a living current of particles. An abstract survival game with a Rust + WebAssembly simulation and WebGL2 rendering."
+    />
+    <meta name="theme-color" content="#04050d" />
+    <meta property="og:title" content="Driftlight" />
+    <meta property="og:description" content="An abstract survival game: Rust + WebAssembly simulation, WebGL2 rendering." />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;500;700&family=JetBrains+Mono:wght@400;600&display=swap"
+    />
+  </head>
+  <body data-screen="menu">
+    <canvas id="stage" aria-label="Driftlight playfield"></canvas>
+
+    <div id="hud" class="hud" hidden>
+      <div class="hud-corner hud-left">
+        <span class="label">Score</span>
+        <span id="hud-score" class="score">0</span>
+        <div id="hud-combo" class="combo" data-active="false">
+          <span id="hud-mult" class="mult">×1</span>
+          <span class="track"><i id="hud-combo-bar"></i></span>
+        </div>
+      </div>
+      <div class="hud-corner hud-right">
+        <span class="label">Wave</span>
+        <span id="hud-wave" class="wave">1</span>
+        <span class="track wave-track"><i id="hud-wave-bar"></i></span>
+      </div>
+      <div class="hud-bottom">
+        <div id="hud-health" class="health" role="img" aria-label="Health"></div>
+        <div id="hud-energy-wrap" class="energy" data-ready="false">
+          <span class="label">Pulse</span>
+          <span class="track energy-track"><i id="hud-energy"></i><b id="energy-cost" class="cost"></b></span>
+        </div>
+      </div>
+    </div>
+
+    <section id="screen-menu" class="screen">
+      <div class="panel">
+        <p class="eyebrow">An abstract survival game</p>
+        <h1 class="title">Driftlight</h1>
+        <p class="lede">
+          Steer a point of light through a living current. Gather sparks to build your multiplier. Break the dark
+          shards with shockwaves before the swarm closes in.
+        </p>
+        <ul class="legend" aria-label="What things mean">
+          <li><span class="swatch spark" aria-hidden="true"></span>Spark: gather it</li>
+          <li><span class="swatch shard" aria-hidden="true"></span>Shard: dodge it or pulse it</li>
+        </ul>
+        <button id="btn-play" class="btn primary" type="button">Play</button>
+        <dl class="controls">
+          <div><dt>Move</dt><dd>Mouse, drag, or <kbd>WASD</kbd></dd></div>
+          <div><dt>Pulse</dt><dd>Click, tap, or <kbd>Space</kbd></dd></div>
+          <div><dt>Pause</dt><dd><kbd>Esc</kbd></dd></div>
+          <div><dt>Sound</dt><dd><kbd>M</kbd></dd></div>
+        </dl>
+        <p id="menu-best" class="best" hidden>Best score <span id="menu-best-value">0</span></p>
+      </div>
+      <p class="credits">Rust + WebAssembly simulation · WebGL2 rendering · <span id="menu-count">0</span> particles</p>
+    </section>
+
+    <section id="screen-pause" class="screen" hidden>
+      <div class="panel compact">
+        <h2 class="heading">Paused</h2>
+        <button id="btn-resume" class="btn primary" type="button">Resume</button>
+        <button id="btn-restart" class="btn" type="button">Restart</button>
+      </div>
+    </section>
+
+    <section id="screen-over" class="screen" hidden>
+      <div class="panel">
+        <p class="eyebrow">The light went out</p>
+        <p id="over-score" class="final">0</p>
+        <p id="over-best-flag" class="new-best" hidden>New best</p>
+        <dl class="stats">
+          <div><dt>Wave</dt><dd id="over-wave">1</dd></div>
+          <div><dt>Sparks</dt><dd id="over-sparks">0</dd></div>
+          <div><dt>Shards broken</dt><dd id="over-shards">0</dd></div>
+          <div><dt>Best</dt><dd id="over-best">0</dd></div>
+        </dl>
+        <button id="btn-again" class="btn primary" type="button">Play again</button>
+        <p class="hint">or press <kbd>Enter</kbd></p>
+      </div>
+    </section>
+
+    <section id="screen-fatal" class="screen" hidden>
+      <div class="panel compact">
+        <h2 class="heading">Driftlight can't start</h2>
+        <p id="fatal-message" class="lede"></p>
+        <p class="hint">It needs a browser with WebGL2 and WebAssembly, such as a current Chrome, Firefox, Safari or Edge.</p>
+      </div>
+    </section>
+
+    <div id="banner" class="banner" aria-live="polite"></div>
+    <button id="btn-mute" class="mute" type="button" aria-pressed="false" aria-label="Mute sound">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="speaker" d="M4 9h4l5-4v14l-5-4H4z" />
+        <path class="waves" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />
+        <path class="cross" d="M16 9l6 6M22 9l-6 6" />
+      </svg>
+    </button>
+    <pre id="debug" class="debug" hidden></pre>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
