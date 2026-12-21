@@ -14,10 +14,12 @@
 pub mod abi;
 pub mod field;
 pub mod grid;
+pub mod mutator;
 pub mod noise;
 pub mod rng;
 pub mod world;
 
+pub use mutator::Mutator;
 pub use world::{Kind, Phase, World};
 
 // ------------------------------------------------------------------ C ABI

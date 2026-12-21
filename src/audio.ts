@@ -22,6 +22,7 @@ export class Sound {
   private droneFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private isMuted: boolean;
+  private volume = 0.8;
 
   constructor() {
     let stored: string | null = null;
@@ -50,7 +51,7 @@ export class Sound {
 
   private build(ctx: AudioContext): void {
     this.master = ctx.createGain();
-    this.master.gain.value = this.isMuted ? 0 : 0.8;
+    this.master.gain.value = this.isMuted ? 0 : this.volume;
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = -18;
     compressor.ratio.value = 4;
@@ -104,7 +105,7 @@ export class Sound {
       /* ignore */
     }
     if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(this.isMuted ? 0 : 0.8, this.ctx.currentTime, 0.05);
+      this.master.gain.setTargetAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime, 0.05);
     }
     return this.isMuted;
   }
@@ -192,6 +193,29 @@ export class Sound {
   gameOver(): void {
     [12, 7, 3, 0].forEach((s, i) => this.tone(220 * 2 ** (s / 12), 0.9, { type: 'triangle', gain: 0.1, at: i * 0.18, attack: 0.02 }));
     this.noise(1.6, { gain: 0.15, freq: 2000, to: 80, type: 'lowpass' });
+  }
+
+  /** Master volume 0..1 (default 0.8); applied immediately unless muted. */
+  setVolume(v: number): void {
+    this.volume = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0.8));
+    if (this.ctx && this.master && !this.isMuted) {
+      this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  graze(): void {
+    this.noise(0.14, { gain: 0.08, freq: 3000, to: 7000, q: 3 });
+    this.tone(2400 + Math.random() * 400, 0.08, { type: 'sine', gain: 0.03 });
+  }
+
+  prismSpawn(): void {
+    [0, 3, 7, 10].forEach((s, i) => this.tone(1046.5 * 2 ** (s / 12), 0.18, { type: 'sine', gain: 0.04, at: i * 0.05 }));
+  }
+
+  nova(): void {
+    this.tone(120, 1.0, { type: 'sine', gain: 0.45, slideTo: 30 });
+    this.noise(0.9, { gain: 0.25, freq: 200, to: 5000, q: 0.7 });
+    [0, 4, 7].forEach((s, i) => this.tone(392 * 2 ** (s / 12), 0.9, { type: 'triangle', gain: 0.07, at: 0.05 + i * 0.04, attack: 0.03, slideTo: 784 * 2 ** (s / 12) }));
   }
 
   click(): void {
