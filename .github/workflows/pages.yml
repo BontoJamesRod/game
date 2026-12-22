@@ -15,23 +15,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Never publish a commit whose tests fail.
+  test:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - name: Install the toolchain pinned in rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v6
+      # The very files the browser tests ran against, not a rebuild.
+      - uses: actions/download-artifact@v7
         with:
-          node-version: 22
-          cache: npm
-      - run: npm install -g npm@11.6.2
-      - run: npm ci
-      # Never publish a commit whose tests fail.
-      - run: cargo test --all
-      - run: npm test
-      - run: npm run build
+          name: dist
+          path: dist
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

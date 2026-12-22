@@ -38,7 +38,7 @@ export interface FrameParams {
 const BACKGROUND_SCALE = 0.5;
 
 export class Renderer {
-  readonly hdr: boolean;
+  hdr = false;
   private readonly gl: WebGL2RenderingContext;
   private background!: Program;
   private fade!: Program;
@@ -69,7 +69,6 @@ export class Renderer {
     });
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
     this.gl = gl;
-    this.hdr = gl.getExtension('EXT_color_buffer_float') !== null;
     this.init();
 
     canvas.addEventListener('webglcontextlost', (e) => {
@@ -85,8 +84,11 @@ export class Renderer {
     });
   }
 
+  /** Builds everything that belongs to the GL context; runs again if it is lost and restored. */
   private init(): void {
     const gl = this.gl;
+    // Extensions are enabled per context, so a restored one has to ask again.
+    this.hdr = gl.getExtension('EXT_color_buffer_float') !== null;
     this.background = createProgram(gl, FULLSCREEN_VS, BACKGROUND_FS, 'background');
     this.fade = createProgram(gl, FULLSCREEN_VS, FADE_FS, 'fade');
     this.points = createProgram(gl, POINTS_VS, POINTS_FS, 'points');

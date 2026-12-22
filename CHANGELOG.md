@@ -2,6 +2,16 @@
 
 All notable changes to Driftlight. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-12-22
+
+### Added
+
+- Browser tests: Playwright plays the production build in Chromium on every push, and the site is published only if they pass.
+
+### Fixed
+
+- The game stayed black after the browser lost and restored its WebGL context, which can happen when a graphics driver resets or a laptop wakes up.
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

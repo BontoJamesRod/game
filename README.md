@@ -156,6 +156,7 @@ npm run dev
 | `npm run build` | Build the engine, typecheck, and bundle to `dist/` |
 | `npm test` | Build the engine, run the TypeScript and integration tests |
 | `npm run test:engine` | Run the Rust unit tests (`cargo test`) |
+| `npm run test:e2e` | Build, then play the game in Chromium (run `npx playwright install chromium` once first) |
 | `npm run bench` | Run the native engine benchmark |
 | `npm run typecheck` | Run `tsc --noEmit` |
 
@@ -179,11 +180,19 @@ npm run dev
   
   They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances, particle budgets and window sizes, modes, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `rustfmt`, `clippy -D warnings`, both test suites and a production build on every push to `main` and every pull request.
+- **25 browser tests** ([`e2e/`](e2e)) play the production build in Chromium with Playwright. They read the engine's state through the `?debug` probe and wait on that, not on the clock. They cover:
+  - every mode, from the title screen into a run, and to game over for Classic, Hunter and the daily;
+  - mouse, keyboard and gamepad control;
+  - the daily playing the same run in three window shapes, and turning on an upright one;
+  - settings and best scores surviving a reload or a quit;
+  - what is on the canvas: particles, sparks, red hunters, green prey, and recovery from a lost WebGL context;
+  - the title screen fitting four window sizes.
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `rustfmt`, `clippy -D warnings`, all three test suites and a production build on every push and pull request. If a browser test fails, its report and screenshots are attached to the run.
 
 ## Deploying
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs both test suites, then builds and publishes the game to GitHub Pages on every push to `main`. Turn it on once under **Settings → Pages → Build and deployment → Source: GitHub Actions**. The build uses relative asset paths, so it works from any sub-path.
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs that same CI on every push to `main`. Only if it passes does it publish the build the browser tests played to GitHub Pages. Turn it on once under **Settings → Pages → Build and deployment → Source: GitHub Actions**. The build uses relative asset paths, so it works from any sub-path.
 
 ## Project layout
 
@@ -214,6 +223,7 @@ src/                    TypeScript front end
   settings.ts           quality, shake and volume, persisted
   hud.ts                DOM overlay: HUD, menus, popups, focus navigation
 tests/                  Vitest: unit tests + wasm integration tests
+e2e/                    Playwright: the built game, played in a real browser
 scripts/build-wasm.mjs  cargo build + copy the module for Vite
 ```
 
@@ -228,7 +238,7 @@ scripts/build-wasm.mjs  cargo build + copy the module for Vite
 - **Slow devices run in slow motion.** The game takes at most 8 simulation steps per frame. Below 15 frames per second it slows down rather than skipping ahead, which makes a run easier.
 - **Scores are honour-system.** Best scores live in the browser's storage and can be edited there. A public leaderboard would need server-side replay checks.
 - **The title screen scrolls on phones held sideways.** It does not fit in under about 560 pixels of height.
-- **No browser tests in CI.** The engine and helpers are tested on every push, but the menus, HUD and shaders are only checked by hand and with local play-test scripts.
+- **Browser tests cover Chromium only.** Firefox, Safari and real phones are not tested automatically.
 
 Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issues/new).
 
@@ -238,7 +248,7 @@ Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issu
 - Use WebAssembly SIMD (`core::arch::wasm32`) in the particle loop.
 - Shareable replays: record the inputs of a daily run and play them back through the deterministic engine.
 - An online daily leaderboard.
-- Playwright smoke tests in CI that start each mode in a real browser.
+- Run the browser tests in Firefox and WebKit too.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 

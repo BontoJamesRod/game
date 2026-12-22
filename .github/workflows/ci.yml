@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
+  # The deploy runs this same workflow first (see pages.yml).
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   engine:
@@ -48,3 +52,31 @@ jobs:
         with:
           name: dist
           path: dist
+
+  browser:
+    name: Browser (Playwright)
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11.6.2
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Get the build the web job made
+        uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: dist
+      - name: Play the game in Chromium
+        run: npx playwright test
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
