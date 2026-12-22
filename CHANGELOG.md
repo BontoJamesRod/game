@@ -2,6 +2,19 @@
 
 All notable changes to Driftlight. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.2] - 2026-12-22
+
+### Changed
+
+- The title and game-over screens use two columns on phones held sideways and in other short windows, so nothing has to be scrolled to. Everything stays clear of the notch and the speaker button.
+- Larger buttons for thumbs on those screens.
+
+### Fixed
+
+- Play moved a few pixels when Zen was picked.
+- The title screen scrolled slightly at some window heights once there were best scores to show.
+- Long scores ran past the edge of the game-over screen on the narrowest phones.
+
 ## [0.4.1] - 2026-12-22
 
 ### Added

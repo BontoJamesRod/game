@@ -76,6 +76,42 @@ export class GameDriver {
       .toBeLessThan(within);
   }
 
+  /** Waits out the panel's entrance animation, so that positions are final. */
+  async settled(screen: string): Promise<void> {
+    await this.page
+      .locator(`#screen-${screen} .panel`)
+      .evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)).then(() => undefined));
+  }
+
+  /** What is wrong with a screen's layout: it scrolls, or something is cut off or covered. */
+  layoutProblems(screen: string): Promise<string[]> {
+    return this.$(`screen-${screen}`).evaluate((root) => {
+      const problems: string[] = [];
+      if (root.scrollHeight > root.clientHeight) problems.push(`scrolls down by ${root.scrollHeight - root.clientHeight}px`);
+      if (root.scrollWidth > root.clientWidth) problems.push(`scrolls sideways by ${root.scrollWidth - root.clientWidth}px`);
+      const buttons = [...root.querySelectorAll('button'), document.getElementById('btn-mute')!].filter((b) => b.getClientRects().length);
+      for (const b of buttons) {
+        const r = b.getBoundingClientRect();
+        // Probe just inside the corners: whatever is on top there must be the button itself.
+        for (const [x, y] of [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]]) {
+          const hit = document.elementFromPoint(x!, y!);
+          if (!hit || !b.contains(hit)) {
+            problems.push(`${b.id || b.textContent} is cut off or covered`);
+            break;
+          }
+        }
+      }
+      const corner = document.getElementById('btn-mute')!.getBoundingClientRect();
+      for (const text of root.querySelectorAll('p, li, dd > *, .daily')) {
+        const r = text.getBoundingClientRect();
+        if (r.width && r.right > corner.left && r.left < corner.right && r.bottom > corner.top && r.top < corner.bottom) {
+          problems.push(`"${text.textContent!.trim()}" is under the speaker button`);
+        }
+      }
+      return problems;
+    });
+  }
+
   stored(key: string): Promise<string | null> {
     return this.page.evaluate((k) => localStorage.getItem(k), key);
   }

@@ -21,6 +21,11 @@ test('a finished daily can be copied and keeps its own best', async ({ game, pag
   await expect(game.$('hud-mode')).toHaveText('Daily · Overcharged');
   await game.expectScreen('over', LONG);
   await expect(game.$('over-mode')).toHaveText(`Daily · ${DAY} · Overcharged`);
+  await game.settled('over');
+  for (const [width, height] of [[844, 390], [740, 290], [568, 320], [390, 664], [800, 500]] as const) {
+    await page.setViewportSize({ width, height });
+    expect(await game.layoutProblems('over'), `game over at ${width}x${height}`).toEqual([]);
+  }
   await game.$('btn-share').click();
   await expect(game.$('btn-share')).toHaveText('Copied');
   const copied = await page.evaluate(() => navigator.clipboard.readText());

@@ -1,3 +1,4 @@
+import { MUTATORS, mutatorFor } from '../src/daily';
 import { MODES } from '../src/modes';
 import { type ModeKey, expect, test } from './game';
 
@@ -6,19 +7,40 @@ const WINDOWS = [
   { width: 1024, height: 600 },
   { width: 390, height: 844 },
   { width: 320, height: 568 },
+  // Phones held sideways, with and without the browser's own bars.
+  { width: 844, height: 390 },
+  { width: 740, height: 290 },
+  { width: 667, height: 310 },
+  { width: 568, height: 320 },
 ];
+
+/** A day whose daily rule takes the most words to explain. */
+const WORDIEST_DAY = (() => {
+  const longest = Math.max(...MUTATORS.map((m) => m.description.length));
+  for (let day = 1; ; day++) {
+    const key = `2026-12-${String(day).padStart(2, '0')}`;
+    if (day > 31 || MUTATORS[mutatorFor(key)]!.description.length === longest) return key;
+  }
+})();
 
 for (const size of WINDOWS) {
   test(`the title screen fits ${size.width}x${size.height} in every mode`, async ({ game, page }) => {
+    // The fullest menu: the day with the longest rule, and long best scores.
+    await page.clock.setFixedTime(new Date(`${WORDIEST_DAY}T12:00:00Z`));
+    await page.evaluate((day) => {
+      for (const key of ['best', 'best:rush', 'best:hunter', `daily:${day}`]) localStorage.setItem(`driftlight:${key}`, '1284500');
+    }, WORDIEST_DAY);
     await page.setViewportSize(size);
+    await page.reload();
+    await expect(game.$('daily-best')).toHaveText('1,284,500');
+    await game.settled('menu');
+    const playTops = new Set<number>();
     for (const mode of MODES) {
       await game.modeButton(mode.key).click();
-      const overflow = await game.$('screen-menu').evaluate((n) => ({
-        x: n.scrollWidth - n.clientWidth,
-        y: n.scrollHeight - n.clientHeight,
-      }));
-      expect(overflow, mode.name).toEqual({ x: 0, y: 0 });
+      expect(await game.layoutProblems('menu'), mode.name).toEqual([]);
+      playTops.add(Math.round((await game.$('btn-play').boundingBox())!.y));
     }
+    expect(playTops.size, 'Play stays put while browsing modes').toBe(1);
   });
 }
 
