@@ -20,6 +20,7 @@ import { CLASSIC, type GameMode, MODES, readBest, readSelectedMode, writeBest, w
 import type { Renderer } from './renderer/renderer';
 import { type Quality, type Settings, nextQuality, nextVolume, saveSettings } from './settings';
 import { approach, clamp, formatScore } from './util';
+import { DAILY_ARENA, type View, fitView, toArena, toScreen, windowView } from './view';
 
 /** The simulation always advances in fixed 120 Hz steps, independent of frame rate. */
 const FIXED_DT = 1 / 120;
@@ -43,7 +44,7 @@ type Run = { kind: 'normal'; variant: GameMode } | { kind: 'daily'; variant: Gam
 declare global {
   interface Window {
     /** Read-only probe for automated play-tests; only present with `?debug`. */
-    __driftlight?: { state(): number[]; screen(): string; device(): string };
+    __driftlight?: { state(): number[]; screen(): string; device(): string; view(): View };
   }
 }
 
@@ -70,6 +71,7 @@ export class Game {
   private readonly newSeed: () => number;
   private width: number;
   private height: number;
+  private view: View;
   private screen: Screen | null = 'menu';
   /** The mode picked on the menu, and the run in progress (or just finished). */
   private picked: GameMode = readSelectedMode();
@@ -127,6 +129,7 @@ export class Game {
   ) {
     this.width = options.width;
     this.height = options.height;
+    this.view = windowView(this.width, this.height);
     this.debugOn = options.debug;
     this.settings = options.settings;
     this.capacityFor = options.capacityFor;
@@ -194,6 +197,7 @@ export class Game {
         state: () => Array.from(this.engine.state),
         screen: () => this.screen ?? 'play',
         device: () => this.device,
+        view: () => this.view,
       };
     }
   }
@@ -205,8 +209,18 @@ export class Game {
   resize(width: number, height: number, dpr: number): void {
     this.width = width;
     this.height = height;
-    this.engine.resize(width, height);
     this.renderer.resize(width, height, dpr);
+    this.layOut(this.view.arena === DAILY_ARENA);
+  }
+
+  /** Fits the arena to the window: a fixed one for the daily, else the window itself. */
+  private layOut(daily: boolean): void {
+    const before = this.view.arena;
+    this.view = daily ? fitView(this.width, this.height, DAILY_ARENA) : windowView(this.width, this.height);
+    const { width, height } = this.view.arena;
+    if (width === before.width && height === before.height) return;
+    this.engine.resize(width, height);
+    this.effects.clear(); // its sprites are still laid out for the old arena
   }
 
   private get phase(): Phase {
@@ -251,6 +265,7 @@ export class Game {
     this.sound.unlock();
     this.recordScore(); // restarting from pause still counts
     this.current = run;
+    this.layOut(run.kind === 'daily');
     this.hud.setVariant(run.variant);
     if (run.kind === 'daily') {
       this.engine.startSeeded(seedFromKey(run.key), run.mutator);
@@ -282,6 +297,7 @@ export class Game {
   private toMenu(): void {
     this.recordScore(); // so does quitting
     this.engine.attract();
+    this.layOut(false);
     this.engine.clearEvents();
     this.paused = false;
     this.gameOverAt = -1;
@@ -480,10 +496,12 @@ export class Game {
     const st = this.engine.state;
     const player = { x: st[S.PLAYER_X]!, y: st[S.PLAYER_Y]! };
     if (stick) {
-      this.engine.setTarget(player.x + stick.x * STICK_REACH, player.y + stick.y * STICK_REACH, true);
+      const [dx, dy] = this.view.turned ? [stick.y, stick.x] : [stick.x, stick.y];
+      this.engine.setTarget(player.x + dx * STICK_REACH, player.y + dy * STICK_REACH, true);
     } else {
-      const steer = this.input.steering(player);
-      this.engine.setTarget(steer.x, steer.y, steer.active);
+      const steer = this.input.steering(toScreen(this.view, player.x, player.y));
+      const target = toArena(this.view, steer.x, steer.y);
+      this.engine.setTarget(target.x, target.y, steer.active);
     }
     if (this.input.consumePulses() > 0 && this.phase === Phase.Playing) this.engine.pulse();
 
@@ -536,13 +554,13 @@ export class Game {
     if (grazes > 0) {
       this.stats.grazes += grazes;
       this.sound.graze();
-      this.hud.popup(px, py - 30, 'Graze', 'graze');
+      this.popup(px, py, 30, 'Graze', 'graze');
       this.pad.rumble(40, 0, 0.25);
       raise('graze');
     }
     if (st[S.EV_PRISM_SPAWNS]! > 0) {
       this.sound.prismSpawn();
-      this.hud.popup(st[S.PRISM_X]!, st[S.PRISM_Y]! - 28, 'Prism', 'nova');
+      this.popup(st[S.PRISM_X]!, st[S.PRISM_Y]!, 28, 'Prism', 'nova');
     }
     if (prisms > 0) {
       this.stats.novas += prisms;
@@ -566,7 +584,7 @@ export class Game {
       this.flash = 1;
       this.shake = 14;
       this.hitStop = 0.08;
-      this.hud.popup(px, py - 30, st[S.TIME_LEFT]! >= 0 ? '−5 s' : '−1', 'hit');
+      this.popup(px, py, 30, st[S.TIME_LEFT]! >= 0 ? '−5 s' : '−1', 'hit');
       this.effects.burst(px, py, 26, 300);
       this.pad.rumble(240, 0.9, 0.5);
       navigator.vibrate?.(60);
@@ -592,6 +610,12 @@ export class Game {
       this.overShown = true;
       this.showGameOver(st);
     }
+  }
+
+  /** A floating label `above` pixels over a point in the arena. */
+  private popup(x: number, y: number, above: number, text: string, tone: PopupTone): void {
+    const at = toScreen(this.view, x, y);
+    this.hud.popup(at.x, at.y - above, text, tone);
   }
 
   /** One tick per second as a timed run closes. */
@@ -629,7 +653,7 @@ export class Game {
     if (this.pendingPoints > 0) {
       this.pendingTimer -= dt;
       if (this.pendingTimer <= 0) {
-        this.hud.popup(st[S.PLAYER_X]!, st[S.PLAYER_Y]! - 22, `+${formatScore(this.pendingPoints)}`, this.pendingTone);
+        this.popup(st[S.PLAYER_X]!, st[S.PLAYER_Y]!, 22, `+${formatScore(this.pendingPoints)}`, this.pendingTone);
         this.pendingPoints = 0;
       }
     }
@@ -715,8 +739,7 @@ export class Game {
       particleCount: this.engine.particleCount,
       extra: this.effects.data,
       extraCount: this.effects.count,
-      worldWidth: this.width,
-      worldHeight: this.height,
+      view: this.view,
       time: this.time,
       player: {
         x: st[S.PLAYER_X]!,

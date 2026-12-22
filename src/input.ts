@@ -9,6 +9,10 @@ export interface InputHandlers {
   onConfirm(): void;
 }
 
+/** Keys steer toward a point this many pixels ahead: past the distance where the
+ *  light reaches top speed, even when a fixed arena is scaled up on a 4K screen. */
+const KEY_REACH = 400;
+
 export interface Steering {
   x: number;
   y: number;
@@ -116,7 +120,7 @@ export class Input {
     if (this.mode === 'keys') {
       const [dx, dy] = keyboardVector(this.held);
       // With no key held, target the current spot so the light glides to a stop.
-      return { x: player.x + dx * 220, y: player.y + dy * 220, active: true };
+      return { x: player.x + dx * KEY_REACH, y: player.y + dy * KEY_REACH, active: true };
     }
     return { ...this.pointer };
   }

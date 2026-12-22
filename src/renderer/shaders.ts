@@ -100,13 +100,16 @@ vec3 spectrum(vec2 dir, float phase) {
 
 export const POINTS_VS = /* glsl */ `#version 300 es
 layout(location = 0) in vec4 aParticle; // x, y, size, tint (kind + brightness)
-uniform vec2 uWorld;
+uniform vec2 uRes;        // canvas size in device pixels
+uniform vec2 uOrigin;     // the arena's top-left corner, device pixels from the top left
 uniform float uScale;     // device pixels per world pixel
+uniform float uTurned;    // 1 when world x runs down the screen
 uniform float uMaxPoint;
 out float vKind;
 out float vBright;
 void main() {
-  vec2 clip = aParticle.xy / uWorld * 2.0 - 1.0;
+  vec2 across = uTurned > 0.5 ? aParticle.yx : aParticle.xy;
+  vec2 clip = (uOrigin + across * uScale) / uRes * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   float kind = floor(aParticle.w);
   // The sprite is larger than the particle so its glow has room to fall off.
@@ -210,7 +213,11 @@ precision highp float;
 uniform sampler2D uBackground;
 uniform sampler2D uTrails;
 uniform vec2 uRes;        // canvas size in device pixels
+uniform vec2 uOrigin;     // the arena's top-left corner, device pixels from the top left
+uniform vec2 uArena;      // arena size in world pixels
 uniform float uScale;     // device pixels per world pixel
+uniform float uTurned;    // 1 when world x runs down the screen
+uniform float uFramed;    // 1 when the arena does not fill the window
 uniform float uTime;
 uniform vec2 uShake;      // world pixels
 uniform float uFlash;
@@ -226,11 +233,14 @@ out vec4 outColor;
 ${SPECTRUM}
 
 vec2 toUv(vec2 world) {
-  return vec2(world.x * uScale / uRes.x, 1.0 - world.y * uScale / uRes.y);
+  vec2 px = uOrigin + (uTurned > 0.5 ? world.yx : world) * uScale;
+  return vec2(px.x, uRes.y - px.y) / uRes;
 }
 
 void main() {
-  vec2 world = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uScale - uShake;
+  vec2 still = (vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) - uOrigin) / uScale;
+  if (uTurned > 0.5) still = still.yx; // swapping axes keeps every distance below
+  vec2 world = still - uShake;
 
   // Shockwaves act as expanding lenses: sample the scene displaced along the
   // ring normal, and add a bright rim on the wavefront.
@@ -290,6 +300,16 @@ void main() {
   }
 
   col += vec3(0.9, 0.08, 0.25) * uFlash * 0.45;
+
+  // A fixed arena in a window of another shape: dim what lies outside it and
+  // draw its edge, since that is a wall to the player.
+  if (uFramed > 0.5) {
+    vec2 past = abs(still - uArena * 0.5) - uArena * 0.5;
+    float outside = max(past.x, past.y) * uScale; // device pixels; negative inside
+    col *= mix(1.0, 0.22, smoothstep(-0.5, 0.5, outside));
+    float glow = max(outside, 0.0) / 14.0;
+    col += vec3(0.30, 0.62, 0.75) * (exp(-outside * outside / 1.6) * 0.55 + exp(-glow * glow) * step(0.0, outside) * 0.05);
+  }
 
   vec2 q = gl_FragCoord.xy / uRes;
   float vignette = pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);

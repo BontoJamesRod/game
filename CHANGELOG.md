@@ -2,6 +2,13 @@
 
 All notable changes to Driftlight. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-22
+
+### Changed
+
+- **The daily challenge is the same run on every screen.** It is played in a fixed 1280 × 720 arena, scaled to fit the window and turned on its side on a phone held upright. Rotating the phone mid-run is fine. The other modes still fill the window.
+- Resizing the window moves everything in proportion. Enlarging it used to leave the new area empty, and shrinking it could wrap a shard onto the player.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

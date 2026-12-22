@@ -470,30 +470,30 @@ impl World {
         self.pulse_requested = true;
     }
 
-    /// Changes the arena size. Particles outside the new bounds wrap in.
+    /// Changes the arena size. Everything in it moves in proportion, so a
+    /// larger arena fills evenly and nothing is left outside a smaller one.
     pub fn resize(&mut self, width: f32, height: f32) {
         if !(width.is_finite() && height.is_finite()) {
             return;
         }
-        self.width = width.max(64.0);
-        self.height = height.max(64.0);
+        let (width, height) = (width.max(64.0), height.max(64.0));
+        let (sx, sy) = (width / self.width, height / self.height);
+        self.width = width;
+        self.height = height;
         self.field.resize(self.width, self.height);
         self.field.bake(&self.noise, self.clock);
         self.grid.resize(self.width, self.height);
-        // Fold every particle (including dormant and pending ones) into the new
-        // bounds so nothing is left stranded outside the arena.
         for i in 0..self.len() {
-            self.x[i] = self.x[i].rem_euclid(self.width).min(self.width - 0.01);
-            self.y[i] = self.y[i].rem_euclid(self.height).min(self.height - 0.01);
+            self.x[i] = (self.x[i] * sx).clamp(0.0, width - 0.01);
+            self.y[i] = (self.y[i] * sy).clamp(0.0, height - 0.01);
         }
-        self.player.x = self
-            .player
-            .x
-            .clamp(self.player.radius, self.width - self.player.radius);
-        self.player.y = self
-            .player
-            .y
-            .clamp(self.player.radius, self.height - self.player.radius);
+        for r in &mut self.rings {
+            r.x *= sx;
+            r.y *= sy;
+        }
+        let p = &mut self.player;
+        p.x = (p.x * sx).clamp(p.radius, width - p.radius);
+        p.y = (p.y * sy).clamp(p.radius, height - p.radius);
         self.write_buffers();
     }
 
@@ -1034,7 +1034,7 @@ impl World {
             } else if ny_pos >= self.height {
                 ny_pos -= self.height;
             }
-            // A resize can leave a particle far outside; pull it back in.
+            // Floating-point rounding at an edge must not leave it outside.
             self.x[i] = nx_pos.clamp(0.0, self.width - 0.01);
             self.y[i] = ny_pos.clamp(0.0, self.height - 0.01);
             self.vx[i] = vx;
@@ -1610,6 +1610,30 @@ mod tests {
             assert!(w.x[i] < 400.0 && w.y[i] < 300.0);
         }
         assert!(w.player.x <= 400.0 && w.player.y <= 300.0);
+    }
+
+    #[test]
+    fn enlarging_the_arena_leaves_no_empty_area() {
+        let mut w = world(); // 800 x 600
+        run(&mut w, 0.5);
+        w.resize(1_600.0, 1_200.0);
+        let right = w.x.iter().filter(|&&x| x > 800.0).count() as f32;
+        let bottom = w.y.iter().filter(|&&y| y > 600.0).count() as f32;
+        let half = w.len() as f32 * 0.5;
+        assert!((right / half - 1.0).abs() < 0.2, "{right} of {half}");
+        assert!((bottom / half - 1.0).abs() < 0.2, "{bottom} of {half}");
+    }
+
+    #[test]
+    fn a_resize_keeps_the_player_clear_of_shards() {
+        // Moving everything together must not drop a shard on the player.
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        w.player.invulnerable = 0.0;
+        let i = shard_at_gap(&mut w, 200.0);
+        w.resize(1_100.0, 500.0);
+        assert!((w.x[i] - w.player.x).hypot(w.y[i] - w.player.y) > 150.0);
     }
 
     #[test]

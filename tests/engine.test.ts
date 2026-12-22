@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { FLOATS_PER_PARTICLE, Kind, MAX_ENERGY, MAX_HEALTH, PULSE_COST, Phase, S } from '../src/abi';
 import { Engine, type WorldOptions } from '../src/engine';
 import { MODES } from '../src/modes';
+import { DAILY_ARENA } from '../src/view';
 
 const WASM_PATH = fileURLToPath(new URL('../src/generated/driftlight_engine.wasm', import.meta.url));
 const DT = 1 / 120;
@@ -253,5 +254,43 @@ describe('modes', () => {
     expect(engine.state[S.EV_PULSES]).toBe(1);
     expect(engine.state[S.ENERGY]).toBe(MAX_ENERGY);
     engine.dispose();
+  });
+});
+
+describe('the daily arena', () => {
+  it('plays the same run whatever window the player came from', async () => {
+    const windows = [
+      { width: 390, height: 844, capacity: 2_000, seed: 1 },
+      { width: 1920, height: 1080, capacity: 9_000, seed: 2 },
+      { width: 844, height: 390, capacity: 3_000, seed: 3 },
+    ];
+    const runs: number[][][] = [];
+    for (const w of windows) {
+      const engine = await make(w);
+      run(engine, 0.5 + w.seed * 0.3); // some time on the title screen first
+      engine.resize(DAILY_ARENA.width, DAILY_ARENA.height);
+      engine.startSeeded(20_261_222, 5);
+      const frames: number[][] = [];
+      for (let i = 0; i < 8; i++) {
+        engine.setTarget(200 + ((i * 370) % 900), 100 + ((i * 230) % 500), true);
+        if (i % 3 === 1) engine.pulse();
+        run(engine, 1);
+        const state = Array.from(engine.state);
+        state[S.PARTICLES] = 0; // only the amount of dust may differ
+        frames.push(state);
+        const p = engine.particles;
+        const live: number[] = [];
+        for (let k = 0; k < p.length; k += FLOATS_PER_PARTICLE) {
+          const kind = Math.floor(p[k + 3]!);
+          if (kind !== Kind.Dust && p[k + 2]! > 0) live.push(kind, p[k]!, p[k + 1]!);
+        }
+        frames.push(live);
+      }
+      runs.push(frames);
+      engine.dispose();
+    }
+    expect(runs[0]![15]!.length).toBeGreaterThan(100); // there is something to compare
+    expect(runs[1]).toEqual(runs[0]);
+    expect(runs[2]).toEqual(runs[0]);
   });
 });

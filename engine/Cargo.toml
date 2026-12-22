@@ -1,6 +1,6 @@
 [package]
 name = "driftlight-engine"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Deterministic particle-field simulation core for Driftlight, compiled to WebAssembly."
 license = "MIT"

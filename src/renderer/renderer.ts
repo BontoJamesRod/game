@@ -1,12 +1,13 @@
 import { FLOATS_PER_PARTICLE } from '../abi';
+import type { View } from '../view';
 import { createProgram, createTarget, deleteTarget, type Program, type RenderTarget } from './gl';
 import { BACKGROUND_FS, COMPOSITE_FS, FADE_FS, FULLSCREEN_VS, POINTS_FS, POINTS_VS } from './shaders';
 
 export interface FrameParams {
   particles: Float32Array;
   particleCount: number;
-  worldWidth: number;
-  worldHeight: number;
+  /** Where the arena sits in the window. All positions below are in arena units. */
+  view: View;
   time: number;
   player: { x: number; y: number; radius: number; visibility: number; blink: number; ready: boolean };
   /** `MAX_RINGS * 4` floats: x, y, radius, strength. */
@@ -53,6 +54,8 @@ export class Renderer {
   private maxPointSize = 64;
   private width = 0;
   private height = 0;
+  /** Device pixels per CSS pixel. */
+  private pixelRatio = 1;
   private lost = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -114,6 +117,7 @@ export class Renderer {
   resize(cssWidth: number, cssHeight: number, dpr: number): void {
     const w = Math.max(1, Math.round(cssWidth * dpr));
     const h = Math.max(1, Math.round(cssHeight * dpr));
+    this.pixelRatio = w / Math.max(1, cssWidth);
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
@@ -137,7 +141,12 @@ export class Renderer {
     const bg = this.bgTarget;
     const trails = this.trailTarget;
     if (this.lost || !bg || !trails) return;
-    const scale = this.width / f.worldWidth;
+    const { view } = f;
+    const scale = view.scale * this.pixelRatio;
+    const originX = view.x * this.pixelRatio;
+    const originY = view.y * this.pixelRatio;
+    const turned = view.turned ? 1 : 0;
+    const framed = view.x > 0.5 || view.y > 0.5 ? 1 : 0;
 
     // 1. Background aurora (half resolution, no blending).
     gl.bindVertexArray(this.emptyVao);
@@ -176,7 +185,9 @@ export class Renderer {
     // 3. Particles, additive. The data is a view straight into wasm memory.
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(this.points.program);
-    gl.uniform2f(this.points.uniform('uWorld'), f.worldWidth, f.worldHeight);
+    gl.uniform2f(this.points.uniform('uRes'), this.width, this.height);
+    gl.uniform2f(this.points.uniform('uOrigin'), originX, originY);
+    gl.uniform1f(this.points.uniform('uTurned'), turned);
     gl.uniform1f(this.points.uniform('uScale'), scale);
     gl.uniform1f(this.points.uniform('uMaxPoint'), this.maxPointSize);
     gl.uniform1f(this.points.uniform('uTime'), f.time);
@@ -209,7 +220,11 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, trails.texture);
     gl.uniform1i(c.uniform('uTrails'), 1);
     gl.uniform2f(c.uniform('uRes'), this.width, this.height);
+    gl.uniform2f(c.uniform('uOrigin'), originX, originY);
+    gl.uniform2f(c.uniform('uArena'), view.arena.width, view.arena.height);
     gl.uniform1f(c.uniform('uScale'), scale);
+    gl.uniform1f(c.uniform('uTurned'), turned);
+    gl.uniform1f(c.uniform('uFramed'), framed);
     gl.uniform1f(c.uniform('uTime'), f.time);
     gl.uniform2f(c.uniform('uShake'), f.shakeX, f.shakeY);
     gl.uniform1f(c.uniform('uFlash'), f.flash);

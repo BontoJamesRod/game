@@ -52,7 +52,12 @@ Once a day (midnight UTC) there is a new seeded run with a **mutator** that bend
 | Overcharged | Pulses cost half; the swarm is larger | ±0 |
 | Stillwater | The current nearly stops and shards give chase | +10% |
 
-The seed comes from the date (FNV-1a hash of `YYYY-MM-DD`), so everyone gets the same spark layout, prism timing, current and swarm. Graphics quality doesn't change that, because the gameplay pools never depend on the particle budget (see below). The arena is your window, though, so two players see the identical run only on the same window size. Each day keeps its own best score, and **Copy result** puts a shareable summary on the clipboard.
+The seed comes from the date (FNV-1a hash of `YYYY-MM-DD`), so everyone gets the same spark layout, prism timing, current and swarm. That holds on any device:
+
+- **Any screen.** The daily is always played in a 1280 × 720 arena, scaled to fit your window. On a phone held upright the arena is turned on its side so it still fills the screen.
+- **Any graphics quality.** The gameplay pools never depend on the particle budget (see below).
+
+Each day keeps its own best score, and **Copy result** puts a shareable summary on the clipboard.
 
 ### Settings
 
@@ -156,7 +161,7 @@ npm run dev
 
 ## Tests
 
-- **78 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
+- **80 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
   - seeded runs that match across particle budgets and world seeds;
   - each mode: how it ends, what a hit costs, prey fleeing and being caught, and rules not leaking into the next run;
   - each mutator;
@@ -164,14 +169,15 @@ npm run dev
   - a nova that can't tunnel past shards at a large timestep;
   - grazes, including hysteresis, no graze on a hit, and none while invulnerable;
   - quitting to the title screen.
-- **72 TypeScript tests** cover:
+- **77 TypeScript tests** cover:
   - input and layout helpers, gamepad dead zones and D-pad vectors;
   - daily seeds, mutator choice and the countdown;
+  - fitting and turning the daily arena on eight window shapes;
   - the mode table, the countdown clock and per-mode best scores;
   - settings parsing that tolerates broken storage;
   - the sprite-effects system.
   
-  They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances and across particle budgets, modes, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
+  They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances, particle budgets and window sizes, modes, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `rustfmt`, `clippy -D warnings`, both test suites and a production build on every push to `main` and every pull request.
 
@@ -202,6 +208,7 @@ src/                    TypeScript front end
   audio.ts              procedural Web Audio sound
   input.ts              mouse, touch and keyboard steering
   gamepad.ts            Gamepad API polling, dead zones, edge-detected buttons
+  view.ts               maps the arena onto the window, scaled or turned
   modes.ts              mode names and copy, per-mode best scores
   daily.ts              date → seed and mutator, countdown, share text
   settings.ts           quality, shake and volume, persisted
@@ -218,7 +225,6 @@ scripts/build-wasm.mjs  cargo build + copy the module for Vite
 
 ## Known issues
 
-- **The daily depends on window size.** The arena is the browser window, so two players get the identical run only at the same size.
 - **Slow devices run in slow motion.** The game takes at most 8 simulation steps per frame. Below 15 frames per second it slows down rather than skipping ahead, which makes a run easier.
 - **Scores are honour-system.** Best scores live in the browser's storage and can be edited there. A public leaderboard would need server-side replay checks.
 - **The title screen scrolls on phones held sideways.** It does not fit in under about 560 pixels of height.
@@ -231,7 +237,6 @@ Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issu
 - Run the simulation in a Web Worker with `SharedArrayBuffer`, so physics and rendering overlap.
 - Use WebAssembly SIMD (`core::arch::wasm32`) in the particle loop.
 - Shareable replays: record the inputs of a daily run and play them back through the deterministic engine.
-- A fixed logical arena for the daily challenge, so every screen size plays the identical run.
 - An online daily leaderboard.
 - Playwright smoke tests in CI that start each mode in a real browser.
 
