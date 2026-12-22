@@ -11,6 +11,8 @@ interface EngineExports {
   dl_set_target(world: number, x: number, y: number, active: number): void;
   dl_request_pulse(world: number): void;
   dl_start(world: number): void;
+  dl_start_seeded(world: number, seed: number, mutator: number): void;
+  dl_attract(world: number): void;
   dl_step(world: number, dt: number): void;
   dl_clear_events(world: number): void;
   dl_render_ptr(world: number): number;
@@ -35,8 +37,8 @@ export interface WorldOptions {
  * detaches the old `ArrayBuffer`.
  */
 export class Engine {
-  readonly particleCount: number;
-  private handle: number;
+  private count = 0;
+  private handle = 0;
   private buffer: ArrayBuffer | null = null;
   private particleView = new Float32Array(0);
   private stateView = new Float32Array(0);
@@ -52,8 +54,27 @@ export class Engine {
     if (wasm.dl_state_len() !== S.LEN) {
       throw new Error('Engine state layout does not match src/abi.ts.');
     }
-    this.handle = wasm.dl_world_new(options.seed >>> 0, options.width, options.height, options.capacity);
-    this.particleCount = wasm.dl_particle_count(this.handle);
+    this.create(options);
+  }
+
+  private create(options: WorldOptions): void {
+    this.handle = this.wasm.dl_world_new(options.seed >>> 0, options.width, options.height, options.capacity);
+    this.count = this.wasm.dl_particle_count(this.handle);
+    this.buffer = null; // the new world's buffers live elsewhere in memory
+  }
+
+  /**
+   * Replaces the world with a fresh one (e.g. a new particle budget). Any
+   * `particles` / `state` view taken before this call is stale.
+   */
+  rebuild(options: WorldOptions): void {
+    this.dispose();
+    this.create(options);
+  }
+
+  /** May be a little above the requested capacity: the engine has a minimum. */
+  get particleCount(): number {
+    return this.count;
   }
 
   static async load(source: WasmSource, options: WorldOptions): Promise<Engine> {
@@ -67,7 +88,7 @@ export class Engine {
     this.buffer = buffer;
     const renderPtr = this.wasm.dl_render_ptr(this.handle) >>> 0;
     const statePtr = this.wasm.dl_state_ptr(this.handle) >>> 0;
-    this.particleView = new Float32Array(buffer, renderPtr, this.particleCount * FLOATS_PER_PARTICLE);
+    this.particleView = new Float32Array(buffer, renderPtr, this.count * FLOATS_PER_PARTICLE);
     this.stateView = new Float32Array(buffer, statePtr, S.LEN);
   }
 
@@ -93,6 +114,16 @@ export class Engine {
 
   start(): void {
     this.wasm.dl_start(this.handle);
+  }
+
+  /** Ends any run and returns to the title screen. */
+  attract(): void {
+    this.wasm.dl_attract(this.handle);
+  }
+
+  /** A run that plays out the same for everyone with this seed and arena size. */
+  startSeeded(seed: number, mutator: number): void {
+    this.wasm.dl_start_seeded(this.handle, seed >>> 0, mutator >>> 0);
   }
 
   resize(width: number, height: number): void {

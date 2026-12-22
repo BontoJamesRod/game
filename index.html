@@ -22,6 +22,8 @@
   <body data-screen="menu">
     <canvas id="stage" aria-label="Driftlight playfield"></canvas>
 
+    <div id="popups" class="popups" aria-hidden="true"></div>
+
     <div id="hud" class="hud" hidden>
       <div class="hud-corner hud-left">
         <span class="label">Score</span>
@@ -35,6 +37,7 @@
         <span class="label">Wave</span>
         <span id="hud-wave" class="wave">1</span>
         <span class="track wave-track"><i id="hud-wave-bar"></i></span>
+        <span id="hud-mode" class="chip" hidden></span>
       </div>
       <div class="hud-bottom">
         <div id="hud-health" class="health" role="img" aria-label="Health"></div>
@@ -46,39 +49,92 @@
     </div>
 
     <section id="screen-menu" class="screen">
-      <div class="panel">
+      <div class="panel menu">
         <p class="eyebrow">An abstract survival game</p>
         <h1 class="title">Driftlight</h1>
         <p class="lede">
           Steer a point of light through a living current. Gather sparks to build your multiplier. Break the dark
-          shards with shockwaves before the swarm closes in.
+          shards with shockwaves, or brush past them for bonus points.
         </p>
         <ul class="legend" aria-label="What things mean">
           <li><span class="swatch spark" aria-hidden="true"></span>Spark: gather it</li>
           <li><span class="swatch shard" aria-hidden="true"></span>Shard: dodge it or pulse it</li>
+          <li><span class="swatch prism" aria-hidden="true"></span>Prism: grab it for a nova</li>
         </ul>
         <button id="btn-play" class="btn primary" type="button">Play</button>
+        <div class="daily" role="group" aria-labelledby="daily-tag">
+          <div class="daily-head">
+            <span id="daily-tag" class="daily-tag">Daily · <span id="daily-date">----------</span></span>
+            <span id="daily-countdown" class="daily-countdown">New challenge in --:--:--</span>
+          </div>
+          <div class="daily-body">
+            <div class="daily-info">
+              <p id="daily-mutator" class="daily-name">Daily</p>
+              <p id="daily-desc" class="daily-desc">One seeded run a day, with a twist.</p>
+              <p id="daily-best-wrap" class="daily-best" hidden>Today's best <span id="daily-best">0</span></p>
+            </div>
+            <button id="btn-daily" class="btn" type="button">Daily challenge</button>
+          </div>
+        </div>
         <dl class="controls">
-          <div><dt>Move</dt><dd>Mouse, drag, or <kbd>WASD</kbd></dd></div>
-          <div><dt>Pulse</dt><dd>Click, tap, or <kbd>Space</kbd></dd></div>
-          <div><dt>Pause</dt><dd><kbd>Esc</kbd></dd></div>
-          <div><dt>Sound</dt><dd><kbd>M</kbd></dd></div>
+          <div>
+            <dt>Move</dt>
+            <dd>
+              <span class="hint-kbm">Mouse, drag, or <kbd>WASD</kbd></span>
+              <span class="hint-pad">Left stick or <kbd>D-pad</kbd></span>
+            </dd>
+          </div>
+          <div>
+            <dt>Pulse</dt>
+            <dd>
+              <span class="hint-kbm">Click, tap, or <kbd>Space</kbd></span>
+              <span class="hint-pad"><kbd>A</kbd>, <kbd>RB</kbd> or <kbd>RT</kbd></span>
+            </dd>
+          </div>
+          <div>
+            <dt>Pause</dt>
+            <dd><span class="hint-kbm"><kbd>Esc</kbd></span><span class="hint-pad"><kbd>Start</kbd></span></dd>
+          </div>
+          <div>
+            <dt>Sound</dt>
+            <dd><span class="hint-kbm"><kbd>M</kbd></span><span class="hint-pad"><kbd>View</kbd> / <kbd>Back</kbd></span></dd>
+          </div>
         </dl>
-        <p id="menu-best" class="best" hidden>Best score <span id="menu-best-value">0</span></p>
+        <div class="menu-foot">
+          <p id="menu-best" class="best" hidden>Best score <span id="menu-best-value">0</span></p>
+          <button id="btn-settings" class="btn small" type="button">Settings</button>
+        </div>
       </div>
       <p class="credits">Rust + WebAssembly simulation · WebGL2 rendering · <span id="menu-count">0</span> particles</p>
+    </section>
+
+    <section id="screen-settings" class="screen" hidden>
+      <div class="panel compact">
+        <h2 class="heading">Settings</h2>
+        <div class="stack">
+          <button id="btn-quality" class="btn setting" type="button">Quality · <span class="value">High</span></button>
+          <button id="btn-shake" class="btn setting" type="button">Screen shake · <span class="value">On</span></button>
+          <button id="btn-volume" class="btn setting" type="button">Volume · <span class="value">80%</span></button>
+        </div>
+        <p id="settings-note" class="hint">Quality changes the number of particles, not the game.</p>
+        <button id="btn-settings-back" class="btn primary" type="button">Back</button>
+      </div>
     </section>
 
     <section id="screen-pause" class="screen" hidden>
       <div class="panel compact">
         <h2 class="heading">Paused</h2>
-        <button id="btn-resume" class="btn primary" type="button">Resume</button>
-        <button id="btn-restart" class="btn" type="button">Restart</button>
+        <div class="stack">
+          <button id="btn-resume" class="btn primary" type="button">Resume</button>
+          <button id="btn-restart" class="btn" type="button">Restart</button>
+          <button id="btn-quit" class="btn" type="button">Quit to menu</button>
+        </div>
       </div>
     </section>
 
     <section id="screen-over" class="screen" hidden>
       <div class="panel">
+        <p id="over-mode" class="chip over-mode" hidden></p>
         <p class="eyebrow">The light went out</p>
         <p id="over-score" class="final">0</p>
         <p id="over-best-flag" class="new-best" hidden>New best</p>
@@ -86,10 +142,18 @@
           <div><dt>Wave</dt><dd id="over-wave">1</dd></div>
           <div><dt>Sparks</dt><dd id="over-sparks">0</dd></div>
           <div><dt>Shards broken</dt><dd id="over-shards">0</dd></div>
+          <div><dt>Grazes</dt><dd id="over-grazes">0</dd></div>
+          <div><dt>Novas</dt><dd id="over-novas">0</dd></div>
           <div><dt>Best</dt><dd id="over-best">0</dd></div>
         </dl>
-        <button id="btn-again" class="btn primary" type="button">Play again</button>
-        <p class="hint">or press <kbd>Enter</kbd></p>
+        <div class="actions">
+          <button id="btn-again" class="btn primary" type="button">Play again</button>
+          <button id="btn-share" class="btn" type="button" hidden>Copy result</button>
+          <button id="btn-menu" class="btn" type="button">Menu</button>
+        </div>
+        <p class="hint">
+          <span class="hint-kbm">or press <kbd>Enter</kbd></span><span class="hint-pad">or press <kbd>A</kbd></span>
+        </p>
       </div>
     </section>
 

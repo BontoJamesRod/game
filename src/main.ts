@@ -5,7 +5,8 @@ import { Engine } from './engine';
 import { Game } from './game';
 import { Hud } from './hud';
 import { Renderer } from './renderer/renderer';
-import { particleBudget, randomSeed, readNumberParam } from './util';
+import { QUALITY_SCALE, type Quality, loadSettings } from './settings';
+import { clamp, particleBudget, randomSeed, readNumberParam } from './util';
 
 function viewport() {
   return {
@@ -22,18 +23,30 @@ async function boot(): Promise<void> {
     const canvas = document.getElementById('stage') as HTMLCanvasElement;
     const { width, height, dpr } = viewport();
     const params = location.search;
-    const capacity = particleBudget(width, height, {
-      override: readNumberParam(params, 'particles'),
-      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
-    });
+    const settings = loadSettings();
+    const override = readNumberParam(params, 'particles');
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    // `?particles=N` pins the budget (for benchmarking); otherwise quality scales it.
+    const capacityFor = (quality: Quality) =>
+      override !== null
+        ? particleBudget(width, height, { override })
+        : clamp(Math.round(particleBudget(width, height, { coarsePointer }) * QUALITY_SCALE[quality]), 1_000, 40_000);
 
     const renderer = new Renderer(canvas);
-    const engine = await Engine.load(wasmUrl, { seed: randomSeed(), width, height, capacity });
+    const engine = await Engine.load(wasmUrl, {
+      seed: randomSeed(),
+      width,
+      height,
+      capacity: capacityFor(settings.quality),
+    });
     const game = new Game(engine, renderer, hud, new Sound(), canvas, {
       width,
       height,
       dpr,
       debug: new URLSearchParams(params).has('debug'),
+      settings,
+      capacityFor,
+      newSeed: randomSeed,
     });
     hud.setParticleCount(engine.particleCount);
 

@@ -20,6 +20,15 @@ export interface FrameParams {
   shakeY: number;
   /** Fraction of last frame's trails kept this frame (0..1). */
   persistence: number;
+  /** JS-side sprites, same [x, y, size, tint] encoding, drawn after the engine particles. */
+  extra: Float32Array;
+  extraCount: number;
+  /** 0..1: red pulse at the screen edges when health is low. */
+  lowHealth: number;
+  /** 0..1: recent nova (prism blast); a brief rainbow bloom at the screen edges. */
+  nova: number;
+  /** Death burst: world position and seconds since the player died; t < 0 means none. */
+  burst: { x: number; y: number; t: number };
 }
 
 /** Background is soft, so it renders at a fraction of the screen resolution. */
@@ -35,6 +44,8 @@ export class Renderer {
   private emptyVao!: WebGLVertexArrayObject;
   private particleVao!: WebGLVertexArrayObject;
   private particleBuffer!: WebGLBuffer;
+  private extraVao!: WebGLVertexArrayObject;
+  private extraBuffer!: WebGLBuffer;
   private bgTarget: RenderTarget | null = null;
   private trailTarget: RenderTarget | null = null;
   private maxPointSize = 64;
@@ -77,13 +88,21 @@ export class Renderer {
     this.composite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, 'composite');
 
     this.emptyVao = gl.createVertexArray()!;
-    this.particleVao = gl.createVertexArray()!;
+    const pointVao = (buffer: WebGLBuffer): WebGLVertexArrayObject => {
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, FLOATS_PER_PARTICLE * 4, 0);
+      gl.bindVertexArray(null);
+      return vao;
+    };
     this.particleBuffer = gl.createBuffer()!;
-    gl.bindVertexArray(this.particleVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, FLOATS_PER_PARTICLE * 4, 0);
-    gl.bindVertexArray(null);
+    this.particleVao = pointVao(this.particleBuffer);
+    // The effect sprites get their own buffer: a second upload into the engine's
+    // in the same frame can stall until the draw still reading it finishes.
+    this.extraBuffer = gl.createBuffer()!;
+    this.extraVao = pointVao(this.extraBuffer);
 
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null;
     this.maxPointSize = range?.[1] ?? 64;
@@ -158,10 +177,20 @@ export class Renderer {
     gl.uniform2f(this.points.uniform('uWorld'), f.worldWidth, f.worldHeight);
     gl.uniform1f(this.points.uniform('uScale'), scale);
     gl.uniform1f(this.points.uniform('uMaxPoint'), this.maxPointSize);
+    gl.uniform1f(this.points.uniform('uTime'), f.time);
     gl.bindVertexArray(this.particleVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, f.particles.subarray(0, f.particleCount * FLOATS_PER_PARTICLE), gl.STREAM_DRAW);
     gl.drawArrays(gl.POINTS, 0, f.particleCount);
+    // Clamped to the array, since drawing past the uploaded data is a GL error
+    // that would drop the whole draw.
+    const extraCount = Math.min(f.extraCount, Math.floor(f.extra.length / FLOATS_PER_PARTICLE));
+    if (extraCount > 0) {
+      gl.bindVertexArray(this.extraVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.extraBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, f.extra.subarray(0, extraCount * FLOATS_PER_PARTICLE), gl.STREAM_DRAW);
+      gl.drawArrays(gl.POINTS, 0, extraCount);
+    }
 
     // 4. Composite to the screen.
     gl.bindVertexArray(this.emptyVao);
@@ -186,6 +215,9 @@ export class Renderer {
     gl.uniform4f(c.uniform('uPlayer'), f.player.x, f.player.y, f.player.radius, f.player.visibility);
     gl.uniform1f(c.uniform('uBlink'), f.player.blink);
     gl.uniform1f(c.uniform('uReady'), f.player.ready ? 1 : 0);
+    gl.uniform1f(c.uniform('uLowHealth'), f.lowHealth);
+    gl.uniform1f(c.uniform('uNova'), f.nova);
+    gl.uniform3f(c.uniform('uBurst'), f.burst.x, f.burst.y, f.burst.t);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

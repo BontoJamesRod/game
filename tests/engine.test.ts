@@ -144,6 +144,65 @@ describe('simulation through the wrapper', () => {
     engine.dispose();
   });
 
+  it('plays a seeded run the same whatever the world seed or particle budget', async () => {
+    const a = await make({ seed: 1, capacity: 2_000 });
+    const b = await make({ seed: 777, capacity: 9_000 });
+    run(a, 0.5); // one of them idled on the title screen first
+    const gameplay = (e: Engine) => Array.from(e.state).map((v, i) => (i === S.PARTICLES ? 0 : v));
+    for (const e of [a, b]) e.startSeeded(20261222, 2);
+    for (let i = 0; i < 600; i++) {
+      for (const e of [a, b]) {
+        e.setTarget(480 + 300 * Math.cos(i / 90), 270 + 200 * Math.sin(i / 70), true);
+        if (i % 150 === 60) e.pulse();
+        e.step(DT);
+      }
+    }
+    expect(gameplay(a)).toEqual(gameplay(b));
+    expect(a.state[S.MUTATOR]).toBe(2);
+    a.dispose();
+    b.dispose();
+  });
+
+  it('applies a mutator: glass cannon has one point of health', async () => {
+    const engine = await make();
+    engine.startSeeded(5, 3);
+    expect(engine.state[S.MAX_HEALTH]).toBe(1);
+    expect(engine.state[S.HEALTH]).toBe(1);
+    engine.start();
+    expect(engine.state[S.MAX_HEALTH]).toBe(MAX_HEALTH);
+    expect(engine.state[S.MUTATOR]).toBe(0);
+    expect(engine.state[S.PULSE_COST]).toBe(PULSE_COST);
+    engine.dispose();
+  });
+
+  it('rebuilds with a new particle budget', async () => {
+    const engine = await make();
+    engine.rebuild({ ...OPTIONS, capacity: 12_000 });
+    expect(engine.particleCount).toBe(12_000);
+    expect(engine.particles.length).toBe(12_000 * FLOATS_PER_PARTICLE);
+    expect(engine.state[S.PARTICLES]).toBe(12_000);
+    engine.start();
+    run(engine, 0.25);
+    expect(engine.state[S.PHASE]).toBe(Phase.Playing);
+    engine.dispose();
+  });
+
+  it('reserves one prism slot, invisible until it spawns', async () => {
+    const engine = await make();
+    engine.start();
+    const p = engine.particles;
+    let prisms = 0;
+    for (let i = 0; i < engine.particleCount; i++) {
+      if (Math.floor(p[i * FLOATS_PER_PARTICLE + 3]!) === Kind.Prism) {
+        prisms++;
+        expect(p[i * FLOATS_PER_PARTICLE + 2]).toBe(0);
+      }
+    }
+    expect(prisms).toBe(1);
+    expect(engine.state[S.PRISM_LIFE]).toBe(0);
+    engine.dispose();
+  });
+
   it('keeps its views valid after wasm memory grows', async () => {
     const first = await make();
     // Allocating more worlds in the same module is not what the game does, but

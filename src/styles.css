@@ -9,6 +9,7 @@
   --cyan: #7ff3ff;
   --amber: #ffc46b;
   --rose: #ff4f8b;
+  --prism: conic-gradient(from 210deg, #ff4f8b, #ffc46b, #d6ff7a, #7ff3ff, #a98bff, #ff4f8b);
   --display: 'Unbounded', 'Arial Black', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   --edge: max(16px, env(safe-area-inset-left, 0px));
@@ -221,6 +222,138 @@ body[data-screen='play'] #stage {
   opacity: 0.6;
 }
 
+/* Mode chip: "Daily · Riptide" in the HUD and on the game-over panel. */
+.chip {
+  margin: 0;
+  max-width: 100%;
+  padding: 5px 9px 4px;
+  font: 600 10px/1.2 var(--mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--amber);
+  border: 1px solid rgba(255, 196, 107, 0.45);
+  background: rgba(4, 5, 13, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-right .chip {
+  margin-top: 4px;
+  max-width: min(46vw, 260px);
+}
+
+/* ------------------------------------------------------------ popups */
+
+/* Floating score labels. Above the canvas, below the HUD and screens. */
+.popups {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.popup {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font: 500 13px/1 var(--display);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.popup[data-run='a'] {
+  animation: popup-a 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.popup[data-run='b'] {
+  animation: popup-b 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.popup[data-tone='spark'] {
+  color: var(--amber);
+  text-shadow: 0 0 10px rgba(255, 196, 107, 0.7);
+}
+
+.popup[data-tone='graze'] {
+  color: var(--cyan);
+  font-size: 12px;
+  text-shadow: 0 0 10px rgba(127, 243, 255, 0.75);
+}
+
+.popup[data-tone='shatter'] {
+  color: var(--fg);
+  text-shadow: 0 0 12px rgba(255, 79, 139, 0.9);
+}
+
+.popup[data-tone='hit'] {
+  color: var(--rose);
+  font-weight: 700;
+  text-shadow: 0 0 12px rgba(255, 79, 139, 0.8);
+}
+
+.popup[data-tone='wave'] {
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 0 16px rgba(127, 243, 255, 0.6);
+}
+
+.popup[data-tone='nova'] {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(90deg, #ff4f8b, #ffc46b, #d6ff7a, #7ff3ff, #a98bff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 10px rgba(169, 139, 255, 0.7));
+}
+
+/* Two identical keyframe sets: switching between them restarts a pooled node. */
+@keyframes popup-a {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.7);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -60%) scale(1.08);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% - 40px)) scale(1);
+  }
+}
+
+@keyframes popup-b {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.7);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -60%) scale(1.08);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% - 40px)) scale(1);
+  }
+}
+
 /* ------------------------------------------------------------- screens */
 
 .screen {
@@ -231,17 +364,27 @@ body[data-screen='play'] #stage {
   align-content: center;
   gap: 24px;
   padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge);
+  /* Very short viewports (phones in landscape) scroll inside the screen, never the page. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   /* Let the pointer stir the field around the panel on the title screen. */
   pointer-events: none;
 }
 
+@supports (align-content: safe center) {
+  .screen {
+    align-content: safe center;
+  }
+}
+
 /* A soft pool of shadow behind the title text keeps it legible over the field. */
 #screen-menu {
-  background: radial-gradient(ellipse 46% 52% at 50% 48%, rgba(4, 5, 13, 0.72), rgba(4, 5, 13, 0) 100%);
+  background: radial-gradient(ellipse 52% 60% at 50% 48%, rgba(4, 5, 13, 0.74), rgba(4, 5, 13, 0) 100%);
 }
 
 #screen-pause,
 #screen-over,
+#screen-settings,
 #screen-fatal {
   background: radial-gradient(ellipse at center, rgba(4, 5, 13, 0.55), rgba(4, 5, 13, 0.85));
   pointer-events: auto;
@@ -260,6 +403,11 @@ body[data-screen='play'] #stage {
 
 .panel.compact {
   width: min(360px, 100%);
+}
+
+.panel.menu {
+  width: min(560px, 100%);
+  gap: 16px;
 }
 
 @keyframes rise {
@@ -303,7 +451,7 @@ body[data-screen='play'] #stage {
 
 .lede {
   margin: 0;
-  max-width: 44ch;
+  max-width: 48ch;
   font-size: 14px;
   line-height: 1.65;
   color: var(--dim);
@@ -345,6 +493,16 @@ body[data-screen='play'] #stage {
   box-shadow: 0 0 10px rgba(255, 79, 139, 0.7);
 }
 
+.swatch.prism {
+  width: 11px;
+  height: 11px;
+  transform: rotate(45deg);
+  background: var(--prism);
+  box-shadow:
+    0 0 8px rgba(255, 196, 107, 0.55),
+    0 0 14px rgba(169, 139, 255, 0.55);
+}
+
 .btn {
   font: 600 13px/1 var(--mono);
   letter-spacing: 0.24em;
@@ -377,10 +535,194 @@ body[data-screen='play'] #stage {
   box-shadow: 0 0 48px rgba(127, 243, 255, 0.55);
 }
 
+.btn.small {
+  font-size: 11px;
+  padding: 10px 18px;
+  letter-spacing: 0.22em;
+  color: var(--dim);
+  border-color: var(--faint);
+}
+
+.btn.small:hover {
+  color: var(--fg);
+  border-color: rgba(234, 242, 255, 0.35);
+}
+
+/* Focus is how gamepad and keyboard players see where they are: make it loud.
+   The [data-input='gamepad'] rule covers browsers that skip :focus-visible on script focus. */
 .btn:focus-visible,
+body[data-input='gamepad'] .btn:focus,
 .mute:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 4px;
+  border-color: var(--amber);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px rgba(4, 5, 13, 0.9), 0 0 26px rgba(255, 196, 107, 0.45);
+}
+
+.btn.primary:focus-visible,
+body[data-input='gamepad'] .btn.primary:focus {
+  color: var(--ink);
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px rgba(4, 5, 13, 0.9), 0 0 32px rgba(127, 243, 255, 0.45), 0 0 26px rgba(255, 196, 107, 0.4);
+}
+
+/* Equal-width vertical button groups (pause, settings). */
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  width: min(280px, 100%);
+}
+
+.stack .btn,
+.panel.compact > .btn {
+  width: min(280px, 100%);
+  padding-inline: 20px;
+}
+
+.btn.setting .value {
+  color: var(--amber);
+}
+
+/* Game-over buttons: primary first, the rest beside or below it. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.actions .btn:not(.primary) {
+  padding-inline: 24px;
+}
+
+.btn[data-result='ok'] {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.btn[data-result='fail'] {
+  color: var(--rose);
+  border-color: var(--rose);
+}
+
+/* ----------------------------------------------------------- daily card */
+
+.daily {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  text-align: left;
+  border: 1px solid rgba(255, 196, 107, 0.28);
+  background:
+    linear-gradient(90deg, rgba(255, 196, 107, 0.07), rgba(255, 196, 107, 0) 60%),
+    rgba(4, 5, 13, 0.55);
+}
+
+.daily-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.daily-tag {
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+
+.daily-countdown {
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.daily-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.daily-info p {
+  margin: 0;
+}
+
+.daily-name {
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+.daily-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+
+.daily-best {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.daily-best span {
+  margin-left: 6px;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+
+.daily .btn {
+  flex: none;
+  padding: 13px 20px;
+  border-color: rgba(255, 196, 107, 0.6);
+  color: var(--amber);
+}
+
+.daily .btn:hover {
+  border-color: var(--amber);
+  background: rgba(255, 196, 107, 0.08);
+}
+
+.menu-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 20px;
+}
+
+/* ------------------------------------------------- input-specific hints */
+
+.hint-pad {
+  display: none;
+}
+
+body[data-input='gamepad'] .hint-pad {
+  display: inline;
+}
+
+body[data-input='gamepad'] .hint-kbm {
+  display: none;
 }
 
 .controls,
@@ -388,7 +730,7 @@ body[data-screen='play'] #stage {
   margin: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 28px;
+  gap: 10px 28px;
   font-size: 12px;
   text-align: left;
   width: 100%;
@@ -413,6 +755,11 @@ dt {
 dd {
   margin: 0;
   color: var(--fg);
+}
+
+.stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 20px;
 }
 
 .stats dd {
@@ -452,7 +799,8 @@ kbd {
 
 .lede,
 .controls,
-.legend {
+.legend,
+.menu-foot {
   text-shadow: 0 1px 10px var(--ink), 0 0 2px var(--ink);
 }
 
@@ -464,6 +812,10 @@ kbd {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 0 40px rgba(127, 243, 255, 0.45);
+}
+
+.over-mode {
+  white-space: normal;
 }
 
 .new-best {
@@ -582,6 +934,39 @@ body:not(.ready) .screen .panel {
   .controls {
     display: none;
   }
+  .daily-body {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .stats {
+    gap: 12px 14px;
+  }
+  .stats dd {
+    font-size: 18px;
+  }
+}
+
+/* Laptop-height screens: tighten the title screen so it never needs to scroll. */
+@media (max-height: 800px) {
+  .panel.menu {
+    gap: 12px;
+  }
+  .panel.menu .title {
+    font-size: clamp(40px, min(11vw, 10vh), 92px);
+  }
+  .panel.menu .lede {
+    line-height: 1.55;
+  }
+  .screen {
+    gap: 16px;
+  }
+}
+
+@media (max-height: 640px) {
+  .panel.menu .lede {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -589,5 +974,38 @@ body:not(.ready) .screen .panel {
   .banner.show,
   .mult.bump {
     animation-duration: 0.01ms;
+  }
+
+  /* Popups fade in place instead of rising. */
+  @keyframes popup-a {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -50%);
+    }
+    15%,
+    60% {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%);
+    }
+  }
+
+  @keyframes popup-b {
+    0% {
+      opacity: 0;
+      transform: translate(-50%, -50%);
+    }
+    15%,
+    60% {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%);
+    }
   }
 }

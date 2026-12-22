@@ -2,12 +2,17 @@
 //!
 //! Particles are stored as a struct of arrays (`x`, `y`, `vx`, ...) so the hot
 //! loop walks contiguous memory. Slots are laid out as
-//! `[dust .. | sparks .. | shards ..]` and never move, so no allocation happens
-//! after the world is created.
+//! `[dust .. | sparks .. | prism | shards ..]` and never move, so no allocation
+//! happens after the world is created.
+//!
+//! The gameplay pools (sparks, the prism, shards) are sized from the arena
+//! alone. The particle budget only decides how much dust there is, so a
+//! graphics setting can never change how a seeded run plays.
 
 use crate::abi::{self, MAX_RINGS, state};
 use crate::field::FlowField;
 use crate::grid::SpatialGrid;
+use crate::mutator::{Modifiers, Mutator};
 use crate::noise::Noise;
 use crate::rng::Rng;
 
@@ -45,6 +50,34 @@ pub mod tuning {
     pub const SPARK_FLOW_SPEED: f32 = 32.0;
     pub const SHARD_FLOW_SPEED: f32 = 45.0;
     pub const SAFE_SPAWN_DISTANCE: f32 = 240.0;
+    /// A shard closer than this (beyond the player's radius) hits it.
+    pub const HIT_MARGIN: f32 = 7.0;
+    /// Arena area per spark, in square pixels.
+    pub const SPARK_AREA: f32 = 14_400.0;
+    pub const MIN_SPARKS: usize = 12;
+    pub const MAX_SPARKS: usize = 72;
+    /// Enough shards for wave 12 at the base rate, on any screen.
+    pub const SHARD_POOL: usize = 420;
+    pub const MIN_CAPACITY: usize = 1_024;
+    /// A graze counts when an armed shard enters this margin and then leaves
+    /// past `GRAZE_EXIT` without touching. The gap is hysteresis, so a shard
+    /// hovering at the boundary cannot farm points.
+    pub const GRAZE_ENTER: f32 = 24.0;
+    pub const GRAZE_EXIT: f32 = 34.0;
+    pub const GRAZE_COOLDOWN: f32 = 0.8;
+    pub const GRAZE_POINTS: u32 = 5;
+    pub const GRAZE_ENERGY: f32 = 3.0;
+    /// Seconds before the first prism of a run, then between prisms.
+    pub const PRISM_FIRST: (f32, f32) = (12.0, 18.0);
+    pub const PRISM_INTERVAL: (f32, f32) = (18.0, 28.0);
+    pub const PRISM_LIFETIME: f32 = 9.0;
+    pub const PRISM_PICKUP: f32 = 16.0;
+    pub const PRISM_FLOW_SPEED: f32 = 26.0;
+    pub const PRISM_POINTS: u32 = 100;
+    /// The nova a prism sets off: a free shockwave that crosses the screen.
+    pub const NOVA_RADIUS: f32 = 1_100.0;
+    pub const NOVA_SPEED: f32 = 1_500.0;
+    pub const NOVA_INVULNERABLE: f32 = 1.2;
 }
 
 use tuning::*;
@@ -60,6 +93,8 @@ pub enum Kind {
     Shard = 2,
     /// An unused shard slot, waiting for a later wave.
     Dormant = 3,
+    /// The single power-up slot. Only on the field while `prism_life > 0`.
+    Prism = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,15 +111,32 @@ pub struct Ring {
     pub x: f32,
     pub y: f32,
     pub radius: f32,
+    /// Radius before the latest step. Shards anywhere between the two are
+    /// caught, so a fast ring cannot step over one.
+    pub prev_radius: f32,
+    pub max_radius: f32,
+    pub speed: f32,
     pub alive: bool,
 }
 
 impl Ring {
+    fn new(x: f32, y: f32, radius: f32, max_radius: f32, speed: f32) -> Self {
+        Self {
+            x,
+            y,
+            radius,
+            prev_radius: radius,
+            max_radius,
+            speed,
+            alive: true,
+        }
+    }
+
     /// 1 when the ring is born, fading linearly to 0 at full size.
     #[inline]
     pub fn strength(&self) -> f32 {
         if self.alive {
-            (1.0 - self.radius / RING_MAX_RADIUS).max(0.0)
+            (1.0 - self.radius / self.max_radius).max(0.0)
         } else {
             0.0
         }
@@ -98,6 +150,9 @@ pub struct Events {
     pub shattered: u32,
     pub pulses: u32,
     pub waves: u32,
+    pub grazes: u32,
+    pub prisms: u32,
+    pub prism_spawns: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -153,7 +208,11 @@ pub struct World {
     /// Seconds since (re)spawn. Negative means "waiting to spawn".
     pub(crate) age: Vec<f32>,
     spark_start: usize,
+    prism_slot: usize,
     shard_start: usize,
+    /// Per shard: inside the graze margin since it last entered.
+    graze_inside: Vec<bool>,
+    graze_cooldown: Vec<f32>,
 
     render: Vec<f32>,
     state: Vec<f32>,
@@ -171,6 +230,12 @@ pub struct World {
     target: Option<(f32, f32)>,
     pulse_requested: bool,
     events: Events,
+    /// Seconds the prism has left on the field; 0 when there is none.
+    prism_life: f32,
+    /// Seconds until the next prism appears.
+    prism_timer: f32,
+    mutator: Mutator,
+    mods: Modifiers,
 }
 
 impl World {
@@ -178,17 +243,18 @@ impl World {
     pub fn new(seed: u64, width: f32, height: f32, capacity: usize) -> Self {
         let width = width.max(64.0);
         let height = height.max(64.0);
-        let capacity = capacity.max(64);
+        let capacity = capacity.max(MIN_CAPACITY);
         let mut rng = Rng::new(seed);
         let noise = Noise::new(&mut rng);
         let mut field = FlowField::new(width, height, FIELD_CELL);
         field.bake(&noise, 0.0);
 
-        let sparks = (capacity / 150).clamp(12, 72);
-        let shards = (capacity / 14).clamp(16, 420);
-        let dust = capacity - sparks - shards;
+        let sparks = ((width * height / SPARK_AREA) as usize).clamp(MIN_SPARKS, MAX_SPARKS);
+        let shards = SHARD_POOL;
+        let dust = capacity - sparks - 1 - shards;
         let spark_start = dust;
-        let shard_start = dust + sparks;
+        let prism_slot = dust + sparks;
+        let shard_start = prism_slot + 1;
 
         let mut x = Vec::with_capacity(capacity);
         let mut y = Vec::with_capacity(capacity);
@@ -200,8 +266,10 @@ impl World {
             seed_glow.push(rng.next_f32());
             kind.push(if i < spark_start {
                 Kind::Dust
-            } else if i < shard_start {
+            } else if i < prism_slot {
                 Kind::Spark
+            } else if i == prism_slot {
+                Kind::Prism
             } else {
                 Kind::Dormant
             });
@@ -224,7 +292,10 @@ impl World {
             seed_glow,
             age: vec![0.0; capacity],
             spark_start,
+            prism_slot,
             shard_start,
+            graze_inside: vec![false; shards],
+            graze_cooldown: vec![0.0; shards],
             render: vec![0.0; capacity * abi::FLOATS_PER_PARTICLE],
             state: vec![0.0; state::LEN],
             player: Player {
@@ -250,6 +321,10 @@ impl World {
             target: None,
             pulse_requested: false,
             events: Events::default(),
+            prism_life: 0.0,
+            prism_timer: 0.0,
+            mutator: Mutator::None,
+            mods: Mutator::None.modifiers(),
         };
         world.write_buffers();
         world
@@ -257,16 +332,44 @@ impl World {
 
     // ----------------------------------------------------------------- inputs
 
-    /// Starts (or restarts) a run. The flowing field is kept so the transition
-    /// from the title screen is seamless.
+    /// Starts (or restarts) a normal run. The flowing field is kept so the
+    /// transition from the title screen is seamless.
     pub fn start(&mut self) {
+        self.start_with(Mutator::None);
+    }
+
+    /// Starts a run that plays out the same for everyone with this `seed`,
+    /// `mutator` and arena size: the gameplay random stream, the flow field
+    /// and the clock all restart from the seed. Dust is cosmetic and keeps
+    /// moving, so the title screen still flows into the run.
+    pub fn start_seeded(&mut self, seed: u64, mutator: Mutator) {
+        self.rng = Rng::new(seed);
+        self.noise = Noise::new(&mut self.rng);
+        self.clock = 0.0;
+        self.field_clock = 0.0;
+        self.field.bake(&self.noise, 0.0);
+        self.start_with(mutator);
+    }
+
+    /// Ends any run and returns to the harmless title-screen state.
+    pub fn attract(&mut self) {
+        self.start_with(Mutator::None);
+        self.phase = Phase::Attract;
+        self.shard_target = 0;
+        self.target = None;
+        self.write_buffers();
+    }
+
+    fn start_with(&mut self, mutator: Mutator) {
+        self.mutator = mutator;
+        self.mods = mutator.modifiers();
         self.phase = Phase::Playing;
         self.score = 0;
         self.combo = 0;
         self.combo_timer = 0.0;
         self.wave = 1;
         self.wave_timer = 0.0;
-        self.shard_target = shard_target_for(1).min(self.shard_capacity());
+        self.shard_target = self.shard_target_now();
         self.rings = [Ring::default(); MAX_RINGS];
         self.events = Events::default();
         self.pulse_requested = false;
@@ -276,17 +379,30 @@ impl World {
             vx: 0.0,
             vy: 0.0,
             radius: PLAYER_RADIUS,
-            health: MAX_HEALTH,
+            health: self.mods.max_health,
             energy: START_ENERGY,
             invulnerable: 1.0,
             pulse_cooldown: 0.0,
         };
-        for i in self.shard_start..self.len() {
-            self.kind[i] = Kind::Dormant;
+        // Inactive slots are reset too, so a seeded run starts from exactly
+        // the same state whatever happened in this world before.
+        for i in self.prism_slot..self.len() {
+            if i != self.prism_slot {
+                self.kind[i] = Kind::Dormant;
+            }
+            self.x[i] = 0.0;
+            self.y[i] = 0.0;
+            self.vx[i] = 0.0;
+            self.vy[i] = 0.0;
+            self.age[i] = 0.0;
         }
-        for i in self.spark_start..self.shard_start {
+        for i in self.spark_start..self.prism_slot {
             self.respawn_spark(i);
         }
+        self.graze_inside.fill(false);
+        self.graze_cooldown.fill(0.0);
+        self.prism_life = 0.0;
+        self.prism_timer = self.rng.range(PRISM_FIRST.0, PRISM_FIRST.1);
         self.write_buffers();
     }
 
@@ -362,6 +478,19 @@ impl World {
         self.events
     }
 
+    pub fn mutator(&self) -> Mutator {
+        self.mutator
+    }
+
+    /// Seconds the prism has left on the field; 0 when there is none.
+    pub fn prism_life(&self) -> f32 {
+        self.prism_life
+    }
+
+    pub fn prism_slot(&self) -> usize {
+        self.prism_slot
+    }
+
     pub fn rings(&self) -> &[Ring; MAX_RINGS] {
         &self.rings
     }
@@ -379,7 +508,7 @@ impl World {
     }
 
     pub fn spark_range(&self) -> core::ops::Range<usize> {
-        self.spark_start..self.shard_start
+        self.spark_start..self.prism_slot
     }
 
     pub fn shard_range(&self) -> core::ops::Range<usize> {
@@ -411,6 +540,7 @@ impl World {
             self.update_player(dt);
             if self.phase == Phase::Playing {
                 self.update_waves(dt);
+                self.update_prism(dt);
                 self.maintain_shards();
             }
             self.update_rings(dt);
@@ -473,41 +603,96 @@ impl World {
 
     /// Fires a shockwave if the player can afford it. Returns whether it fired.
     fn try_pulse(&mut self) -> bool {
+        let cost = self.mods.pulse_cost;
         let p = &mut self.player;
-        if p.pulse_cooldown > 0.0 || p.energy < PULSE_COST {
+        if p.pulse_cooldown > 0.0 || p.energy < cost {
             return false;
         }
-        p.energy -= PULSE_COST;
+        p.energy -= cost;
         p.pulse_cooldown = PULSE_COOLDOWN;
-        // Reuse a dead slot, or replace the oldest (largest) ring.
-        let slot = self.rings.iter().position(|r| !r.alive).unwrap_or_else(|| {
-            let mut best = 0;
-            for (i, r) in self.rings.iter().enumerate() {
-                if r.radius > self.rings[best].radius {
-                    best = i;
-                }
-            }
-            best
-        });
-        self.rings[slot] = Ring {
-            x: p.x,
-            y: p.y,
-            radius: p.radius,
-            alive: true,
-        };
+        let (x, y, r) = (p.x, p.y, p.radius);
+        self.spawn_ring(x, y, r, RING_MAX_RADIUS, RING_SPEED);
         self.events.pulses += 1;
         true
+    }
+
+    /// Reuses a dead ring slot, or replaces the weakest live ring.
+    fn spawn_ring(&mut self, x: f32, y: f32, radius: f32, max_radius: f32, speed: f32) {
+        let slot = self.rings.iter().position(|r| !r.alive).unwrap_or_else(|| {
+            let mut weakest = 0;
+            for (i, r) in self.rings.iter().enumerate() {
+                if r.strength() < self.rings[weakest].strength() {
+                    weakest = i;
+                }
+            }
+            weakest
+        });
+        self.rings[slot] = Ring::new(x, y, radius, max_radius, speed);
+    }
+
+    /// Shard count for the current wave, scaled by the mutator.
+    fn shard_target_now(&self) -> usize {
+        let base = shard_target_for(self.wave) as f32 * self.mods.swarm;
+        (base.round() as usize).min(self.shard_capacity())
+    }
+
+    /// Adds points, scaled by the mutator. Integer maths keeps scores exact.
+    fn award(&mut self, points: u32) {
+        let scaled = u64::from(points) * u64::from(self.mods.score_percent) / 100;
+        self.score = self
+            .score
+            .saturating_add(scaled.min(u64::from(u32::MAX)) as u32);
     }
 
     fn update_waves(&mut self, dt: f32) {
         self.wave_timer += dt;
         if self.wave_timer >= WAVE_LENGTH {
             self.wave_timer -= WAVE_LENGTH;
-            self.score += WAVE_BONUS * self.wave;
+            self.award(WAVE_BONUS * self.wave);
             self.wave += 1;
             self.events.waves += 1;
-            self.shard_target = shard_target_for(self.wave).min(self.shard_capacity());
+            self.shard_target = self.shard_target_now();
         }
+    }
+
+    /// Counts the prism down while it is on the field, and toward the next
+    /// one while it is not.
+    fn update_prism(&mut self, dt: f32) {
+        if self.prism_life > 0.0 {
+            self.prism_life -= dt;
+            if self.prism_life <= 0.0 {
+                self.prism_life = 0.0;
+                self.prism_timer = self.rng.range(PRISM_INTERVAL.0, PRISM_INTERVAL.1);
+            }
+            return;
+        }
+        self.prism_timer -= dt;
+        if self.prism_timer <= 0.0 {
+            self.spawn_prism();
+        }
+    }
+
+    /// Places the prism a short dash away: reachable, but a detour.
+    fn spawn_prism(&mut self) {
+        let mx = 60.0f32.min(self.width * 0.25);
+        let my = 60.0f32.min(self.height * 0.25);
+        let (mut x, mut y) = (self.width * 0.5, self.height * 0.5);
+        for _ in 0..12 {
+            x = self.rng.range(mx, self.width - mx);
+            y = self.rng.range(my, self.height - my);
+            let d = ((x - self.player.x).powi(2) + (y - self.player.y).powi(2)).sqrt();
+            if (180.0..=460.0).contains(&d) {
+                break;
+            }
+        }
+        let i = self.prism_slot;
+        self.x[i] = x;
+        self.y[i] = y;
+        self.vx[i] = 0.0;
+        self.vy[i] = 0.0;
+        self.age[i] = 0.0;
+        self.prism_life = PRISM_LIFETIME;
+        self.events.prism_spawns += 1;
     }
 
     /// Wakes dormant shard slots until the wave's target count is reached.
@@ -532,8 +717,9 @@ impl World {
     fn update_rings(&mut self, dt: f32) {
         for r in &mut self.rings {
             if r.alive {
-                r.radius += RING_SPEED * dt;
-                if r.radius >= RING_MAX_RADIUS {
+                r.prev_radius = r.radius;
+                r.radius += r.speed * dt;
+                if r.radius >= r.max_radius {
                     r.alive = false;
                 }
             }
@@ -557,12 +743,12 @@ impl World {
         let pspeed = (pvx * pvx + pvy * pvy).sqrt();
         let pr = self.player.radius;
         let flow_mult = if playing {
-            flow_multiplier_for(self.wave)
+            flow_multiplier_for(self.wave) * self.mods.flow
         } else {
             1.0
         };
         let seek = if playing {
-            seek_speed_for(self.wave)
+            seek_speed_for(self.wave) * self.mods.seek
         } else {
             0.0
         };
@@ -571,7 +757,8 @@ impl World {
         let ease_dust = 1.0 - (-1.8 * dt).exp();
         let ease_spark = 1.0 - (-2.5 * dt).exp();
         let ease_shard = 1.0 - (-2.2 * dt).exp();
-        let magnet = (MAGNET_RADIUS + self.combo.min(40) as f32 * 2.0).min(190.0);
+        let magnet =
+            (MAGNET_RADIUS + self.combo.min(40) as f32 * 2.0).min(190.0) * self.mods.magnet;
 
         for i in 0..self.len() {
             let kind = self.kind[i];
@@ -588,7 +775,11 @@ impl World {
                     self.vx[i] = 0.0;
                     self.vy[i] = 0.0;
                     self.age[i] = 0.0;
+                    self.graze_inside[i - self.shard_start] = false;
                 }
+                continue;
+            }
+            if kind == Kind::Prism && self.prism_life <= 0.0 {
                 continue;
             }
             self.age[i] += dt;
@@ -664,15 +855,42 @@ impl World {
                         vy *= shard_max_speed / sp;
                     }
                     let armed = self.age[i] >= SHARD_ARM_TIME;
-                    if playing && armed && d < pr + 7.0 && self.player.invulnerable <= 0.0 {
+                    let vulnerable = self.player.invulnerable <= 0.0;
+                    if playing && armed && d < pr + HIT_MARGIN && vulnerable {
                         self.hit_player(i);
+                        continue;
+                    }
+                    let g = i - self.shard_start;
+                    self.graze_cooldown[g] = (self.graze_cooldown[g] - dt).max(0.0);
+                    if !vulnerable {
+                        self.graze_inside[g] = false;
+                    } else if playing && armed {
+                        if d < pr + GRAZE_ENTER {
+                            self.graze_inside[g] = true;
+                        } else if self.graze_inside[g] && d > pr + GRAZE_EXIT {
+                            self.graze_inside[g] = false;
+                            if self.graze_cooldown[g] <= 0.0 {
+                                self.graze_cooldown[g] = GRAZE_COOLDOWN;
+                                self.graze();
+                            }
+                        }
+                    }
+                }
+                Kind::Prism => {
+                    vx += (fx * PRISM_FLOW_SPEED * flow_mult - vx) * ease_spark;
+                    vy += (fy * PRISM_FLOW_SPEED * flow_mult - vy) * ease_spark;
+                    if playing && d < pr + PRISM_PICKUP {
+                        self.collect_prism();
                         continue;
                     }
                 }
                 Kind::Dormant => unreachable!(),
             }
 
-            for r in rings.iter().filter(|r| r.alive) {
+            // Shockwaves push everything but the prism, which would otherwise
+            // be blown away by the player's own pulses.
+            let pushable = kind != Kind::Prism;
+            for r in rings.iter().filter(|r| r.alive && pushable) {
                 let rdx = x - r.x;
                 let rdy = y - r.y;
                 let rd = (rdx * rdx + rdy * rdy).sqrt().max(1e-3);
@@ -682,7 +900,9 @@ impl World {
                     vx += rdx / rd * RING_PUSH * s * dt;
                     vy += rdy / rd * RING_PUSH * s * dt;
                 }
-                if kind == Kind::Shard && playing && band < RING_SHATTER_BAND {
+                let swept =
+                    rd > r.prev_radius - RING_SHATTER_BAND && rd < r.radius + RING_SHATTER_BAND;
+                if kind == Kind::Shard && playing && swept {
                     self.shatter(i);
                     break;
                 }
@@ -715,9 +935,36 @@ impl World {
         self.events.collected += 1;
         self.combo += 1;
         self.combo_timer = COMBO_WINDOW;
-        self.score += SPARK_POINTS * multiplier_for(self.combo);
+        self.award(SPARK_POINTS * multiplier_for(self.combo));
         self.player.energy = (self.player.energy + SPARK_ENERGY).min(MAX_ENERGY);
         self.respawn_spark(i);
+    }
+
+    /// A near miss: points and energy, and it keeps a running combo alive.
+    fn graze(&mut self) {
+        self.events.grazes += 1;
+        self.award(GRAZE_POINTS * multiplier_for(self.combo));
+        self.player.energy = (self.player.energy + GRAZE_ENERGY).min(MAX_ENERGY);
+        if self.combo > 0 {
+            self.combo_timer = COMBO_WINDOW;
+        }
+    }
+
+    /// Picking up the prism sets off a nova: a free shockwave large enough to
+    /// clear the screen, a full energy bar and a moment of invulnerability.
+    fn collect_prism(&mut self) {
+        self.events.prisms += 1;
+        self.prism_life = 0.0;
+        self.prism_timer = self.rng.range(PRISM_INTERVAL.0, PRISM_INTERVAL.1);
+        self.award(PRISM_POINTS * multiplier_for(self.combo));
+        if self.combo > 0 {
+            self.combo_timer = COMBO_WINDOW;
+        }
+        let p = &mut self.player;
+        p.energy = MAX_ENERGY;
+        p.invulnerable = p.invulnerable.max(NOVA_INVULNERABLE);
+        let (x, y, r) = (p.x, p.y, p.radius);
+        self.spawn_ring(x, y, r, NOVA_RADIUS, NOVA_SPEED);
     }
 
     fn hit_player(&mut self, shard: usize) {
@@ -727,17 +974,20 @@ impl World {
         self.combo = 0;
         self.combo_timer = 0.0;
         self.age[shard] = -self.rng.range(0.8, 1.6);
+        self.graze_inside.fill(false);
         if self.player.health == 0 {
             self.phase = Phase::GameOver;
             self.rings = [Ring::default(); MAX_RINGS];
             self.target = None;
+            self.prism_life = 0.0;
         }
     }
 
     fn shatter(&mut self, shard: usize) {
         self.events.shattered += 1;
-        self.score += SHATTER_POINTS * multiplier_for(self.combo);
+        self.award(SHATTER_POINTS * multiplier_for(self.combo));
         self.age[shard] = -self.rng.range(1.0, 2.2);
+        self.graze_inside[shard - self.shard_start] = false;
     }
 
     fn respawn_spark(&mut self, i: usize) {
@@ -805,6 +1055,15 @@ impl World {
                     (8.5 * (grow * (2.0 - grow)), 2.0 + bright)
                 }
                 Kind::Shard | Kind::Dormant => (0.0, 2.0),
+                Kind::Prism if self.prism_life > 0.0 => {
+                    let spin = (t * 3.0).sin();
+                    // Blink through the last two seconds so its exit is no surprise.
+                    let leaving = self.prism_life < 2.0 && (t * 12.0).sin() < 0.0;
+                    let bright = if leaving { 0.35 } else { 0.9 + 0.09 * spin };
+                    let appear = (self.age[i] / 0.4).min(1.0);
+                    ((11.0 + 1.5 * spin) * appear, 3.0 + bright)
+                }
+                Kind::Prism => (0.0, 3.0),
             };
             self.render[b] = self.x[i];
             self.render[b + 1] = self.y[i];
@@ -847,17 +1106,24 @@ impl World {
         }
         s[state::SHARDS_ACTIVE] = visible_shards;
         s[state::PARTICLES] = particles;
-        s[state::PULSE_READY] =
-            if self.phase == Phase::Playing && p.energy >= PULSE_COST && p.pulse_cooldown <= 0.0 {
-                1.0
-            } else {
-                0.0
-            };
+        let ready = self.phase == Phase::Playing
+            && p.energy >= self.mods.pulse_cost
+            && p.pulse_cooldown <= 0.0;
+        s[state::PULSE_READY] = if ready { 1.0 } else { 0.0 };
         s[state::COMBO_TIMER] = if self.combo > 0 {
             self.combo_timer / COMBO_WINDOW
         } else {
             0.0
         };
+        s[state::EV_GRAZES] = self.events.grazes as f32;
+        s[state::EV_PRISMS] = self.events.prisms as f32;
+        s[state::EV_PRISM_SPAWNS] = self.events.prism_spawns as f32;
+        s[state::PRISM_X] = self.x[self.prism_slot];
+        s[state::PRISM_Y] = self.y[self.prism_slot];
+        s[state::PRISM_LIFE] = self.prism_life / PRISM_LIFETIME;
+        s[state::MAX_HEALTH] = self.mods.max_health as f32;
+        s[state::PULSE_COST] = self.mods.pulse_cost;
+        s[state::MUTATOR] = self.mutator as u8 as f32;
     }
 }
 
@@ -892,8 +1158,10 @@ mod tests {
         let w = world();
         assert_eq!(w.len(), 3_000);
         assert!(!w.spark_range().is_empty());
-        assert_eq!(w.spark_range().end, w.shard_range().start);
+        assert_eq!(w.spark_range().end, w.prism_slot());
+        assert_eq!(w.prism_slot() + 1, w.shard_range().start);
         assert_eq!(w.shard_range().end, w.len());
+        assert_eq!(w.shard_capacity(), SHARD_POOL);
         assert_eq!(w.render_buffer().len(), w.len() * abi::FLOATS_PER_PARTICLE);
         assert_eq!(w.state_buffer().len(), state::LEN);
     }
@@ -1232,6 +1500,7 @@ mod tests {
                 Kind::Dust => 0,
                 Kind::Spark => 1,
                 Kind::Shard | Kind::Dormant => 2,
+                Kind::Prism => 3,
             };
             assert_eq!(kind, expected, "particle {i}");
             assert!(r[i * 4 + 2] >= 0.0);
@@ -1254,5 +1523,303 @@ mod tests {
         w.clear_events();
         assert_eq!(w.events(), Events::default());
         assert_eq!(w.state_buffer()[state::EV_PULSES], 0.0);
+    }
+
+    // ------------------------------------------------------- v2: daily runs
+
+    /// Everything gameplay-relevant in the state block (not the dust count).
+    fn gameplay_state(w: &World) -> Vec<f32> {
+        let mut s = w.state_buffer().to_vec();
+        s[state::PARTICLES] = 0.0;
+        s
+    }
+
+    /// Positions of sparks, the prism and shards, by pool-relative index.
+    fn gameplay_positions(w: &World) -> Vec<(f32, f32)> {
+        (w.spark_range().start..w.len())
+            .map(|i| (w.x[i], w.y[i]))
+            .collect()
+    }
+
+    fn drive(w: &mut World, steps: usize) {
+        for k in 0..steps {
+            let t = k as f32 * DT;
+            w.set_target(Some((
+                400.0 + 250.0 * (t * 0.9).cos(),
+                300.0 + 180.0 * (t * 1.3).sin(),
+            )));
+            if k % 150 == 75 {
+                w.request_pulse();
+            }
+            w.step(DT);
+        }
+    }
+
+    #[test]
+    fn gameplay_pools_do_not_depend_on_the_particle_budget() {
+        let small = World::new(1, 800.0, 600.0, 2_000);
+        let large = World::new(1, 800.0, 600.0, 9_000);
+        assert_eq!(small.spark_range().len(), large.spark_range().len());
+        assert_eq!(small.shard_capacity(), large.shard_capacity());
+        // ... but the arena does decide how many sparks there are.
+        let wide = World::new(1, 1920.0, 1080.0, 9_000);
+        assert!(wide.spark_range().len() > small.spark_range().len());
+    }
+
+    #[test]
+    fn seeded_runs_match_across_budgets_and_world_seeds() {
+        // Different creation seeds and particle budgets: only dust differs.
+        let mut a = World::new(1, 800.0, 600.0, 2_000);
+        let mut b = World::new(99, 800.0, 600.0, 6_000);
+        run(&mut a, 0.7); // a has been sitting on the title screen a while
+        a.start_seeded(20_261_222, Mutator::Swarm);
+        b.start_seeded(20_261_222, Mutator::Swarm);
+        assert_eq!(gameplay_positions(&a), gameplay_positions(&b));
+        for _ in 0..12 {
+            drive(&mut a, 120);
+            drive(&mut b, 120);
+            assert_eq!(gameplay_state(&a), gameplay_state(&b));
+            assert_eq!(gameplay_positions(&a), gameplay_positions(&b));
+        }
+        assert!(
+            a.events().pulses > 0 || a.score() > 0,
+            "the run did something"
+        );
+    }
+
+    #[test]
+    fn different_daily_seeds_give_different_runs() {
+        let mut a = world();
+        let mut b = world();
+        a.start_seeded(1, Mutator::None);
+        b.start_seeded(2, Mutator::None);
+        assert_ne!(gameplay_positions(&a), gameplay_positions(&b));
+    }
+
+    #[test]
+    fn quitting_to_the_title_screen_ends_the_run() {
+        let mut w = world();
+        w.start_seeded(8, Mutator::Swarm);
+        run(&mut w, 3.0);
+        assert!(w.active_shards() > 0);
+        w.attract();
+        assert_eq!(w.phase(), Phase::Attract);
+        assert_eq!(w.mutator(), Mutator::None);
+        run(&mut w, 2.0);
+        assert_eq!(w.active_shards(), 0);
+        assert_eq!(w.score(), 0);
+        assert_eq!(w.events(), Events::default());
+    }
+
+    #[test]
+    fn a_normal_start_clears_the_mutator() {
+        let mut w = world();
+        w.start_seeded(5, Mutator::GlassCannon);
+        assert_eq!(w.mutator(), Mutator::GlassCannon);
+        w.start();
+        assert_eq!(w.mutator(), Mutator::None);
+        assert_eq!(w.player.health, MAX_HEALTH);
+    }
+
+    #[test]
+    fn glass_cannon_dies_in_one_hit_and_scores_double() {
+        let mut w = world();
+        w.start_seeded(3, Mutator::GlassCannon);
+        park_shards(&mut w);
+        assert_eq!(w.state_buffer()[state::MAX_HEALTH], 1.0);
+        let s = w.spark_range().start;
+        w.x[s] = w.player.x + 3.0;
+        w.y[s] = w.player.y;
+        w.step(DT);
+        assert_eq!(w.score(), SPARK_POINTS * 2);
+        w.player.invulnerable = 0.0;
+        place_armed_shard_on_player(&mut w);
+        w.step(DT);
+        assert_eq!(w.phase(), Phase::GameOver);
+    }
+
+    #[test]
+    fn overcharged_pulses_cost_half() {
+        let mut w = world();
+        w.start_seeded(3, Mutator::Overcharged);
+        park_shards(&mut w);
+        assert_eq!(w.state_buffer()[state::PULSE_COST], PULSE_COST * 0.5);
+        w.player.energy = PULSE_COST * 0.5 + 1.0;
+        w.request_pulse();
+        w.step(DT);
+        assert_eq!(w.events().pulses, 1);
+    }
+
+    #[test]
+    fn swarm_brings_more_shards() {
+        let mut w = world();
+        w.start_seeded(3, Mutator::Swarm);
+        w.player.health = 1_000;
+        run(&mut w, 2.0);
+        let expected = (shard_target_for(1) as f32 * 1.5).round() as usize;
+        assert_eq!(w.active_shards(), expected);
+    }
+
+    // ----------------------------------------------------- v2: prism, nova
+
+    fn spawn_prism_now(w: &mut World) {
+        w.prism_timer = 0.0;
+        w.step(DT);
+        assert!(w.prism_life() > 0.0, "prism should be on the field");
+    }
+
+    #[test]
+    fn prism_appears_on_schedule_and_leaves_if_ignored() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        assert!(w.prism_timer >= PRISM_FIRST.0 && w.prism_timer <= PRISM_FIRST.1);
+        assert_eq!(w.prism_life(), 0.0);
+        spawn_prism_now(&mut w);
+        assert_eq!(w.events().prism_spawns, 1);
+        let p = w.prism_slot();
+        let d = ((w.x[p] - w.player.x).powi(2) + (w.y[p] - w.player.y).powi(2)).sqrt();
+        assert!(d > 150.0, "prism spawned on top of the player ({d})");
+        // Keep it well away from the player and let it time out.
+        w.x[p] = 10.0;
+        w.y[p] = 10.0;
+        run(&mut w, PRISM_LIFETIME + 0.1);
+        assert_eq!(w.prism_life(), 0.0);
+        assert_eq!(
+            w.render_buffer()[p * 4 + 2],
+            0.0,
+            "an absent prism is invisible"
+        );
+        assert!(w.prism_timer >= PRISM_INTERVAL.0 - PRISM_LIFETIME);
+    }
+
+    #[test]
+    fn collecting_a_prism_sets_off_a_nova() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        spawn_prism_now(&mut w);
+        let p = w.prism_slot();
+        w.x[p] = w.player.x + 4.0;
+        w.y[p] = w.player.y;
+        w.player.energy = 10.0;
+        w.step(DT);
+        assert_eq!(w.events().prisms, 1);
+        assert_eq!(w.prism_life(), 0.0);
+        assert_eq!(w.player.energy, MAX_ENERGY);
+        assert!(w.player.invulnerable > 1.0);
+        assert!(w.score() >= PRISM_POINTS);
+        assert!(
+            w.rings()
+                .iter()
+                .any(|r| r.alive && r.max_radius == NOVA_RADIUS)
+        );
+        assert_eq!(w.state_buffer()[state::EV_PRISMS], 1.0);
+    }
+
+    #[test]
+    fn nova_sweeps_the_screen_without_skipping_shards() {
+        // A large step moves the nova 50 px at once, wider than the shatter
+        // band; the swept test still has to catch every shard it passes.
+        let mut w = World::new(4, 2_400.0, 2_400.0, 3_000);
+        w.start();
+        park_shards(&mut w);
+        let (px, py) = (w.player.x, w.player.y);
+        let ids: Vec<usize> = w.shard_range().take(24).collect();
+        for (k, &i) in ids.iter().enumerate() {
+            let r = 120.0 + k as f32 * 37.0;
+            let a = k as f32 * 2.4;
+            w.kind[i] = Kind::Shard;
+            w.age[i] = 0.1;
+            w.x[i] = px + r * a.cos();
+            w.y[i] = py + r * a.sin();
+        }
+        w.spawn_ring(px, py, PLAYER_RADIUS, NOVA_RADIUS, NOVA_SPEED);
+        for _ in 0..30 {
+            w.step(MAX_DT);
+        }
+        assert_eq!(w.events().shattered as usize, ids.len());
+    }
+
+    // ------------------------------------------------------- v2: grazing
+
+    /// An armed shard parked `gap` pixels beyond the player's edge.
+    fn shard_at_gap(w: &mut World, gap: f32) -> usize {
+        let i = w.shard_range().start;
+        w.kind[i] = Kind::Shard;
+        w.age[i] = SHARD_ARM_TIME + 1.0;
+        w.x[i] = w.player.x + w.player.radius + gap;
+        w.y[i] = w.player.y;
+        w.vx[i] = 0.0;
+        w.vy[i] = 0.0;
+        i
+    }
+
+    #[test]
+    fn brushing_past_a_shard_is_a_graze() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        w.player.invulnerable = 0.0;
+        w.player.energy = 50.0;
+        shard_at_gap(&mut w, 15.0);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 0, "no reward until it has passed");
+        shard_at_gap(&mut w, 70.0);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 1);
+        assert_eq!(w.score(), GRAZE_POINTS);
+        assert!(w.player.energy > 50.0 + GRAZE_ENERGY - 0.1);
+        assert_eq!(w.state_buffer()[state::EV_GRAZES], 1.0);
+
+        // The same shard cannot graze again straight away.
+        shard_at_gap(&mut w, 15.0);
+        w.step(DT);
+        shard_at_gap(&mut w, 70.0);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 1);
+    }
+
+    #[test]
+    fn hovering_at_the_edge_is_not_a_graze() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        w.player.invulnerable = 0.0;
+        shard_at_gap(&mut w, 15.0);
+        w.step(DT);
+        // Between the enter and exit margins: still "inside".
+        shard_at_gap(&mut w, (GRAZE_ENTER + GRAZE_EXIT) * 0.5);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 0);
+    }
+
+    #[test]
+    fn a_hit_is_not_a_graze() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        w.player.invulnerable = 0.0;
+        shard_at_gap(&mut w, 15.0);
+        w.step(DT);
+        place_armed_shard_on_player(&mut w);
+        w.step(DT);
+        assert_eq!(w.events().hits, 1);
+        shard_at_gap(&mut w, 70.0);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 0);
+    }
+
+    #[test]
+    fn no_grazes_while_invulnerable() {
+        let mut w = world();
+        w.start();
+        park_shards(&mut w);
+        w.player.invulnerable = 5.0;
+        shard_at_gap(&mut w, 15.0);
+        w.step(DT);
+        shard_at_gap(&mut w, 70.0);
+        w.step(DT);
+        assert_eq!(w.events().grazes, 0);
     }
 }

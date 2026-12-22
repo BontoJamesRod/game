@@ -7,10 +7,11 @@
 //! `state::LEN`.
 
 /// Bump whenever any layout below changes.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// Each particle is written as `[x, y, size, tint]`, where `tint` packs the
-/// particle kind in its integer part and a brightness in its fractional part.
+/// particle kind in its integer part (0 dust, 1 spark, 2 shard, 3 prism) and a
+/// brightness in its fractional part.
 pub const FLOATS_PER_PARTICLE: usize = 4;
 
 /// Maximum number of concurrent shockwave rings.
@@ -46,7 +47,20 @@ pub mod state {
     pub const PULSE_READY: usize = 38;
     /// Fraction of the combo window remaining, `0..=1`.
     pub const COMBO_TIMER: usize = 39;
-    pub const LEN: usize = 40;
+    /// Near misses: an armed shard passed close without touching the player.
+    pub const EV_GRAZES: usize = 40;
+    /// Prisms collected (each one sets off a nova).
+    pub const EV_PRISMS: usize = 41;
+    pub const EV_PRISM_SPAWNS: usize = 42;
+    pub const PRISM_X: usize = 43;
+    pub const PRISM_Y: usize = 44;
+    /// Fraction of the prism's lifetime remaining, `0` when there is none.
+    pub const PRISM_LIFE: usize = 45;
+    /// These three depend on the run's mutator.
+    pub const MAX_HEALTH: usize = 46;
+    pub const PULSE_COST: usize = 47;
+    pub const MUTATOR: usize = 48;
+    pub const LEN: usize = 49;
 }
 
 #[cfg(test)]
@@ -60,6 +74,6 @@ mod tests {
 
     #[test]
     fn len_covers_every_index() {
-        assert_eq!(state::COMBO_TIMER + 1, state::LEN);
+        assert_eq!(state::MUTATOR + 1, state::LEN);
     }
 }

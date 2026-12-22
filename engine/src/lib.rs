@@ -6,6 +6,7 @@
 //! buffers straight out of linear memory.
 //!
 //! ```text
+//!  JS: dl_start / dl_start_seeded     ──► a run (normal or daily)
 //!  JS: dl_set_target / dl_request_pulse ──► World::step (fixed 120 Hz)
 //!  JS: Float32Array(memory, dl_render_ptr) ◄── particles [x, y, size, tint]
 //!  JS: Float32Array(memory, dl_state_ptr)  ◄── score, health, rings, events
@@ -100,6 +101,25 @@ pub unsafe extern "C" fn dl_start(world: *mut World) {
     unsafe { world_mut(world) }.start();
 }
 
+/// Ends any run and returns to the title screen.
+///
+/// # Safety
+/// `world` must be a live handle from [`dl_world_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dl_attract(world: *mut World) {
+    unsafe { world_mut(world) }.attract();
+}
+
+/// Starts a seeded run (the daily challenge) with a [`Mutator`] id. Unknown
+/// ids play as a normal run.
+///
+/// # Safety
+/// `world` must be a live handle from [`dl_world_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dl_start_seeded(world: *mut World, seed: u32, mutator: u32) {
+    unsafe { world_mut(world) }.start_seeded(u64::from(seed), Mutator::from_id(mutator));
+}
+
 /// # Safety
 /// `world` must be a live handle from [`dl_world_new`].
 #[unsafe(no_mangle)]
@@ -170,6 +190,22 @@ mod tests {
 
             dl_world_free(w);
             dl_world_free(core::ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn seeded_start_through_the_c_abi() {
+        unsafe {
+            let w = dl_world_new(5, 640.0, 480.0, 2_000);
+            dl_start_seeded(w, 20_261_222, Mutator::GlassCannon as u32);
+            let st = core::slice::from_raw_parts(dl_state_ptr(w), dl_state_len() as usize);
+            assert_eq!(st[state::MUTATOR], Mutator::GlassCannon as u8 as f32);
+            assert_eq!(st[state::MAX_HEALTH], 1.0);
+            assert_eq!(st[state::HEALTH], 1.0);
+            dl_start_seeded(w, 1, 999);
+            let st = core::slice::from_raw_parts(dl_state_ptr(w), dl_state_len() as usize);
+            assert_eq!(st[state::MUTATOR], 0.0, "unknown ids play as a normal run");
+            dl_world_free(w);
         }
     }
 
