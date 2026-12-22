@@ -23,7 +23,9 @@ export interface FrameParams {
   /** JS-side sprites, same [x, y, size, tint] encoding, drawn after the engine particles. */
   extra: Float32Array;
   extraCount: number;
-  /** 0..1: red pulse at the screen edges when health is low. */
+  /** Draw shards as prey rather than as a threat (Hunter mode). */
+  prey: boolean;
+  /** 0..1: red pulse at the screen edges when a run is nearly over. */
   lowHealth: number;
   /** 0..1: recent nova (prism blast); a brief rainbow bloom at the screen edges. */
   nova: number;
@@ -178,6 +180,7 @@ export class Renderer {
     gl.uniform1f(this.points.uniform('uScale'), scale);
     gl.uniform1f(this.points.uniform('uMaxPoint'), this.maxPointSize);
     gl.uniform1f(this.points.uniform('uTime'), f.time);
+    gl.uniform1f(this.points.uniform('uPrey'), f.prey ? 1 : 0);
     gl.bindVertexArray(this.particleVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, f.particles.subarray(0, f.particleCount * FLOATS_PER_PARTICLE), gl.STREAM_DRAW);

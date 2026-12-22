@@ -429,7 +429,7 @@ body[data-screen='play'] #stage {
   margin: 0;
   font-family: var(--display);
   font-weight: 300;
-  font-size: clamp(40px, 11vw, 92px);
+  font-size: clamp(32px, 11vw, 92px);
   letter-spacing: 0.04em;
   line-height: 1;
   text-transform: uppercase;
@@ -455,6 +455,11 @@ body[data-screen='play'] #stage {
   font-size: 14px;
   line-height: 1.65;
   color: var(--dim);
+}
+
+/* Room for the longest mode description, so Play stays put while browsing. */
+.panel.menu .lede {
+  min-height: 4lh;
 }
 
 .legend {
@@ -491,6 +496,12 @@ body[data-screen='play'] #stage {
   transform: rotate(45deg);
   border: 1.5px solid var(--rose);
   box-shadow: 0 0 10px rgba(255, 79, 139, 0.7);
+}
+
+/* Red hurts, green is prey. */
+[data-prey='true'] .swatch.shard {
+  border-color: #4dff8a;
+  box-shadow: 0 0 10px rgba(77, 255, 138, 0.7);
 }
 
 .swatch.prism {
@@ -606,6 +617,73 @@ body[data-input='gamepad'] .btn.primary:focus {
 .btn[data-result='fail'] {
   color: var(--rose);
   border-color: var(--rose);
+}
+
+/* ---------------------------------------------------------- mode picker */
+
+.modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  max-width: 480px;
+}
+
+.btn.mode {
+  padding: 12px 4px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--dim);
+  border-color: var(--faint);
+  background: rgba(4, 5, 13, 0.45);
+}
+
+.btn.mode + .btn.mode {
+  margin-left: -1px; /* neighbours share one border */
+}
+
+.btn.mode:hover {
+  color: var(--fg);
+}
+
+.btn.mode[aria-pressed='true'] {
+  position: relative;
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: rgba(127, 243, 255, 0.1);
+}
+
+.btn.mode:focus-visible,
+body[data-input='gamepad'] .btn.mode:focus {
+  position: relative;
+  z-index: 1;
+}
+
+/* ------------------------------------------------------- per-mode HUD */
+
+/* Only Classic and the daily have lives. */
+body:not([data-mode='classic']) .health,
+body[data-mode='zen'] .hud-bottom,
+body[data-mode='zen'] #hud-wave-label,
+body[data-mode='zen'] #hud-wave,
+body[data-mode='zen'] .wave-track {
+  display: none;
+}
+
+.hud[data-warn='true'] .wave,
+.hud[data-warn='true'] #hud-energy-label {
+  color: var(--rose);
+}
+
+/* Hunter's bar is the run itself, so it gets the width the pips leave free. */
+body[data-mode='hunter'] .energy-track {
+  width: min(340px, 64vw);
+  height: 7px;
+}
+
+.hud[data-warn='true'] .energy-track i {
+  background: var(--rose);
+  box-shadow: 0 0 12px var(--rose);
+  opacity: 1;
 }
 
 /* ----------------------------------------------------------- daily card */
@@ -934,6 +1012,9 @@ body:not(.ready) .screen .panel {
   .controls {
     display: none;
   }
+  .panel.menu .lede {
+    min-height: 5lh;
+  }
   .daily-body {
     flex-direction: column;
     align-items: stretch;
@@ -953,7 +1034,7 @@ body:not(.ready) .screen .panel {
     gap: 12px;
   }
   .panel.menu .title {
-    font-size: clamp(40px, min(11vw, 10vh), 92px);
+    font-size: clamp(32px, min(11vw, 10vh), 92px);
   }
   .panel.menu .lede {
     line-height: 1.55;
@@ -963,7 +1044,7 @@ body:not(.ready) .screen .panel {
   }
 }
 
-@media (max-height: 640px) {
+@media (max-height: 680px) {
   .panel.menu .lede {
     display: none;
   }

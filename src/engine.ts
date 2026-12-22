@@ -10,7 +10,7 @@ interface EngineExports {
   dl_resize(world: number, width: number, height: number): void;
   dl_set_target(world: number, x: number, y: number, active: number): void;
   dl_request_pulse(world: number): void;
-  dl_start(world: number): void;
+  dl_start(world: number, mode: number): void;
   dl_start_seeded(world: number, seed: number, mutator: number): void;
   dl_attract(world: number): void;
   dl_step(world: number, dt: number): void;
@@ -112,8 +112,9 @@ export class Engine {
     this.wasm.dl_step(this.handle, dt);
   }
 
-  start(): void {
-    this.wasm.dl_start(this.handle);
+  /** Starts a run of a mode from src/modes.ts; Classic by default. */
+  start(mode = 0): void {
+    this.wasm.dl_start(this.handle, mode >>> 0);
   }
 
   /** Ends any run and returns to the title screen. */

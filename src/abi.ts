@@ -1,7 +1,7 @@
 // Mirror of engine/src/abi.rs. The engine integration test fails if the two
 // sides disagree on ABI_VERSION or the state block length.
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 export const FLOATS_PER_PARTICLE = 4;
 export const MAX_RINGS = 4;
 
@@ -39,11 +39,16 @@ export const S = {
   PRISM_Y: 44,
   /** Fraction of the prism's lifetime left; 0 when there is none. */
   PRISM_LIFE: 45,
-  /** These three depend on the run's mutator. */
+  /** These two depend on the run's mode and mutator. */
   MAX_HEALTH: 46,
   PULSE_COST: 47,
   MUTATOR: 48,
-  LEN: 49,
+  MODE: 49,
+  /** Seconds left in a timed run; -1 when the run has no clock. */
+  TIME_LEFT: 50,
+  /** Shards caught by touch (Hunter mode). */
+  EV_CATCHES: 51,
+  LEN: 52,
 } as const;
 
 export const Phase = {

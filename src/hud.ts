@@ -1,3 +1,4 @@
+import { type GameMode, formatClock } from './modes';
 import { formatScore } from './util';
 
 export type Screen = 'menu' | 'pause' | 'over' | 'settings';
@@ -13,6 +14,10 @@ export interface HudView {
   energy: number;
   pulseCost: number;
   pulseReady: boolean;
+  /** Seconds left in a timed run; negative when there is no clock. */
+  timeLeft: number;
+  /** About to lose: few seconds or little light left. */
+  warn: boolean;
 }
 
 export interface RunSummary {
@@ -24,7 +29,8 @@ export interface RunSummary {
   shards: number;
   grazes: number;
   novas: number;
-  /** Label for a non-standard run, e.g. "Daily · 2026-12-22 · Riptide"; null for a normal run. */
+  variant: GameMode;
+  /** Label for a non-classic run, e.g. "Rush" or "Daily · 2026-12-22 · Riptide". */
   mode: string | null;
   /** Offer the "Copy result" button (daily runs). */
   share: boolean;
@@ -74,6 +80,9 @@ export class Hud {
   private readonly comboBar = el('hud-combo-bar');
   private readonly wave = el('hud-wave');
   private readonly waveBar = el('hud-wave-bar');
+  private readonly waveLabel = el('hud-wave-label');
+  private readonly energyLabel = el('hud-energy-label');
+  private clock = 0;
   private readonly modeChip = el('hud-mode');
   private readonly energy = el('hud-energy');
   private readonly energyWrap = el('hud-energy-wrap');
@@ -109,6 +118,9 @@ export class Hud {
     menu: el<HTMLButtonElement>('btn-menu'),
     quit: el<HTMLButtonElement>('btn-quit'),
   };
+
+  /** The menu's mode picker; each button carries its mode's key in `data-mode`. */
+  readonly modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.btn.mode'));
 
   /** Shows one screen (or none). The HUD is visible whenever a run is on. */
   show(screen: Screen | null, hudVisible: boolean, focus = true): void {
@@ -146,8 +158,12 @@ export class Hud {
     });
     this.set('combo-on', String(v.comboTimer > 0), (s) => (this.combo.dataset.active = s));
     this.set('combo-bar', v.comboTimer.toFixed(3), (s) => (this.comboBar.style.transform = `scaleX(${s})`));
-    this.set('wave', String(v.wave), (s) => (this.wave.textContent = s));
-    this.set('wave-bar', v.waveProgress.toFixed(3), (s) => (this.waveBar.style.transform = `scaleX(${s})`));
+    // A timed run shows its clock where the wave number goes.
+    const timed = v.timeLeft >= 0 && this.clock > 0;
+    const corner = timed ? v.timeLeft / this.clock : v.waveProgress;
+    this.set('wave', timed ? formatClock(v.timeLeft) : String(v.wave), (s) => (this.wave.textContent = s));
+    this.set('wave-bar', corner.toFixed(3), (s) => (this.waveBar.style.transform = `scaleX(${s})`));
+    this.set('warn', String(v.warn), (s) => (this.hud.dataset.warn = s));
     this.set('energy', (v.energy / ENERGY_SCALE).toFixed(3), (s) => (this.energy.style.transform = `scaleX(${s})`));
     this.set('cost', ((v.pulseCost / ENERGY_SCALE) * 100).toFixed(2), (s) => (this.energyCost.style.left = `${s}%`));
     this.set('ready', String(v.pulseReady), (s) => (this.energyWrap.dataset.ready = s));
@@ -179,6 +195,24 @@ export class Hud {
     this.muteBtn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
   }
 
+  /** Shows the picked mode on the menu: its button, description and legend. */
+  setPickedMode(mode: GameMode): void {
+    for (const b of this.modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode.key));
+    el('menu-lede').textContent = mode.description;
+    el('menu-shard').textContent = mode.shard;
+    const item = el('menu-shard-item');
+    item.hidden = mode.shard === '';
+    item.dataset.prey = String(mode.key === 'hunter');
+  }
+
+  /** Lays the HUD out for the mode being played. */
+  setVariant(mode: GameMode): void {
+    document.body.dataset.mode = mode.key;
+    this.clock = mode.clock;
+    this.waveLabel.textContent = mode.clock > 0 ? 'Time' : 'Wave';
+    this.energyLabel.textContent = mode.key === 'hunter' ? 'Light' : 'Pulse';
+  }
+
   setBest(best: number): void {
     const node = el('menu-best');
     node.hidden = best <= 0;
@@ -193,6 +227,8 @@ export class Hud {
     const mode = el('over-mode');
     mode.hidden = r.mode === null;
     mode.textContent = r.mode ?? '';
+    el('over-title').textContent = r.variant.over;
+    el('over-shards-label').textContent = r.variant.shardStat;
     el('over-score').textContent = formatScore(r.score);
     el('over-best-flag').hidden = !r.newBest;
     el('over-wave').textContent = String(r.wave);

@@ -218,6 +218,11 @@ export class Sound {
     [0, 4, 7].forEach((s, i) => this.tone(392 * 2 ** (s / 12), 0.9, { type: 'triangle', gain: 0.07, at: 0.05 + i * 0.04, attack: 0.03, slideTo: 784 * 2 ** (s / 12) }));
   }
 
+  /** The last seconds of a timed run; higher on the final three. */
+  tick(secondsLeft: number): void {
+    this.tone(secondsLeft <= 3 ? 1318.5 : 880, 0.09, { type: 'square', gain: 0.04 });
+  }
+
   click(): void {
     this.tone(880, 0.06, { type: 'sine', gain: 0.06 });
   }

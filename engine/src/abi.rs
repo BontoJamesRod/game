@@ -7,7 +7,7 @@
 //! `state::LEN`.
 
 /// Bump whenever any layout below changes.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// Each particle is written as `[x, y, size, tint]`, where `tint` packs the
 /// particle kind in its integer part (0 dust, 1 spark, 2 shard, 3 prism) and a
@@ -56,11 +56,16 @@ pub mod state {
     pub const PRISM_Y: usize = 44;
     /// Fraction of the prism's lifetime remaining, `0` when there is none.
     pub const PRISM_LIFE: usize = 45;
-    /// These three depend on the run's mutator.
+    /// These two depend on the run's mode and mutator.
     pub const MAX_HEALTH: usize = 46;
     pub const PULSE_COST: usize = 47;
     pub const MUTATOR: usize = 48;
-    pub const LEN: usize = 49;
+    pub const MODE: usize = 49;
+    /// Seconds left in a timed run, `-1` when the run has no clock.
+    pub const TIME_LEFT: usize = 50;
+    /// Shards caught by touch (Hunter mode).
+    pub const EV_CATCHES: usize = 51;
+    pub const LEN: usize = 52;
 }
 
 #[cfg(test)]
@@ -74,6 +79,6 @@ mod tests {
 
     #[test]
     fn len_covers_every_index() {
-        assert_eq!(state::MUTATOR + 1, state::LEN);
+        assert_eq!(state::EV_CATCHES + 1, state::LEN);
     }
 }

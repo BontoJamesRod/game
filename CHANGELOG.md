@@ -2,6 +2,26 @@
 
 All notable changes to Driftlight. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- **Three new modes** beside Classic, picked on the title screen. Each has its own rules, HUD and best score, and the last one picked is remembered.
+  - **Rush:** 90 seconds, no lives. A hit costs 5 seconds and your combo.
+  - **Hunter:** shards turn green and flee. Your light burns down, faster each wave, and only catching them keeps it going. Pulses pull prey in instead of breaking it.
+  - **Zen:** no shards, no waves, no end, free pulses.
+- The clock ticks through the last 10 seconds of a Rush run, and the screen edges warn when a run in any mode is nearly over.
+- A "Known issues" section in the README.
+
+### Fixed
+
+- The title overflowed sideways on screens 320 pixels wide.
+
+### Changed
+
+- Engine ABI v3: `dl_start` takes a mode, and the state block gained the mode, the time left and a catch counter.
+- CI and deploy workflows use action releases that run on Node 24, because GitHub is retiring Node 20.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

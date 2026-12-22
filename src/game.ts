@@ -16,6 +16,7 @@ import type { Engine } from './engine';
 import { GamepadInput } from './gamepad';
 import type { Hud, PopupTone, Screen } from './hud';
 import { Input } from './input';
+import { CLASSIC, type GameMode, MODES, readBest, readSelectedMode, writeBest, writeSelectedMode } from './modes';
 import type { Renderer } from './renderer/renderer';
 import { type Quality, type Settings, nextQuality, nextVolume, saveSettings } from './settings';
 import { approach, clamp, formatScore } from './util';
@@ -23,19 +24,21 @@ import { approach, clamp, formatScore } from './util';
 /** The simulation always advances in fixed 120 Hz steps, independent of frame rate. */
 const FIXED_DT = 1 / 120;
 const MAX_STEPS_PER_FRAME = 8;
-const BEST_KEY = 'driftlight:best';
 const GAME_OVER_DELAY = 1.1;
 /** With a controller, full tilt puts the target this far ahead: enough for top speed. */
 const STICK_REACH = 80;
 /** Score popups gather points for this long, so a burst reads as one number. */
 const POPUP_WINDOW = 0.35;
+/** When the HUD and the screen edges start to warn that a run is nearly over. */
+const LOW_TIME = 10;
+const LOW_LIGHT = 25;
 
 const QUALITY_LABELS: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' };
 
 /** Higher wins when several kinds of points land in one popup window. */
 const TONE_PRIORITY: Record<PopupTone, number> = { spark: 0, graze: 1, shatter: 2, wave: 3, nova: 4, hit: 5 };
 
-type Mode = { kind: 'normal' } | { kind: 'daily'; key: string; mutator: number };
+type Run = { kind: 'normal'; variant: GameMode } | { kind: 'daily'; variant: GameMode; key: string; mutator: number };
 
 declare global {
   interface Window {
@@ -68,20 +71,23 @@ export class Game {
   private width: number;
   private height: number;
   private screen: Screen | null = 'menu';
-  private mode: Mode = { kind: 'normal' };
+  /** The mode picked on the menu, and the run in progress (or just finished). */
+  private picked: GameMode = readSelectedMode();
+  private current: Run = { kind: 'normal', variant: CLASSIC };
   private device: 'pointer' | 'gamepad' = 'pointer';
   private padConnected = false;
   private paused = false;
   private accumulator = 0;
   private lastFrame = -1;
   private time = 0;
-  private best = 0;
   private gameOverAt = -1;
   private overShown = false;
   private stats = { sparks: 0, shards: 0, grazes: 0, novas: 0 };
   private lastRun: { key: string; mutator: number; score: number; wave: number } | null = null;
   private dailyKey = '';
   private clockTimer = 0;
+  /** Last whole second the countdown ticked on, so each one sounds once. */
+  private lastTick = -1;
 
   // Time: hit-stop freezes the action for a beat, slow motion eases back to 1.
   private hitStop = 0;
@@ -145,10 +151,13 @@ export class Game {
     for (const type of ['pointerdown', 'pointermove', 'keydown']) window.addEventListener(type, usePointer, { passive: true });
 
     const b = hud.buttons;
-    b.play.addEventListener('click', () => this.startRun({ kind: 'normal' }));
-    b.daily.addEventListener('click', () => this.startRun(this.dailyMode()));
-    b.again.addEventListener('click', () => this.startRun(this.replayMode()));
-    b.restart.addEventListener('click', () => this.startRun(this.replayMode()));
+    b.play.addEventListener('click', () => this.startRun(this.pickedRun()));
+    b.daily.addEventListener('click', () => this.startRun(this.dailyRun()));
+    b.again.addEventListener('click', () => this.startRun(this.replay()));
+    b.restart.addEventListener('click', () => this.startRun(this.replay()));
+    for (const button of hud.modeButtons) {
+      button.addEventListener('click', () => this.pickMode(MODES.find((m) => m.key === button.dataset.mode) ?? CLASSIC));
+    }
     b.resume.addEventListener('click', () => this.togglePause());
     b.mute.addEventListener('click', () => {
       this.toggleMute();
@@ -172,8 +181,7 @@ export class Game {
       this.setDevice('gamepad');
     });
 
-    this.best = readBest();
-    this.hud.setBest(this.best);
+    this.showPickedMode();
     this.hud.setMuted(this.sound.muted);
     this.sound.setVolume(this.settings.volume);
     this.refreshSettings();
@@ -212,29 +220,47 @@ export class Game {
 
   // ------------------------------------------------------------------ runs
 
-  private dailyMode(): Mode {
+  private pickMode(mode: GameMode): void {
+    this.sound.unlock();
+    this.sound.click();
+    this.picked = mode;
+    writeSelectedMode(mode);
+    this.showPickedMode();
+  }
+
+  private showPickedMode(): void {
+    this.hud.setPickedMode(this.picked);
+    this.hud.setBest(this.picked.ranked ? readBest(this.picked) : 0);
+  }
+
+  private pickedRun(): Run {
+    return { kind: 'normal', variant: this.picked };
+  }
+
+  private dailyRun(): Run {
     const key = dateKey();
-    return { kind: 'daily', key, mutator: mutatorFor(key) };
+    return { kind: 'daily', variant: CLASSIC, key, mutator: mutatorFor(key) };
   }
 
-  /** "Play again" repeats the mode just played; a daily rolls over at midnight UTC. */
-  private replayMode(): Mode {
-    return this.mode.kind === 'daily' ? this.dailyMode() : { kind: 'normal' };
+  /** "Play again" repeats the run just played; a daily rolls over at midnight UTC. */
+  private replay(): Run {
+    return this.current.kind === 'daily' ? this.dailyRun() : this.current;
   }
 
-  private startRun(mode: Mode): void {
+  private startRun(run: Run): void {
     this.sound.unlock();
     this.recordScore(); // restarting from pause still counts
-    this.mode = mode;
-    if (mode.kind === 'daily') {
-      this.engine.startSeeded(seedFromKey(mode.key), mode.mutator);
-      const name = MUTATORS[mode.mutator]?.name ?? '';
+    this.current = run;
+    this.hud.setVariant(run.variant);
+    if (run.kind === 'daily') {
+      this.engine.startSeeded(seedFromKey(run.key), run.mutator);
+      const name = MUTATORS[run.mutator]?.name ?? '';
       this.hud.setMode(`Daily · ${name}`);
       this.hud.banner(`Daily · ${name}`);
     } else {
-      this.engine.start();
-      this.hud.setMode(null);
-      this.hud.banner('Wave 1');
+      this.engine.start(run.variant.id);
+      this.hud.setMode(run.variant === CLASSIC ? null : run.variant.name);
+      this.hud.banner(run.variant.banner);
     }
     this.engine.clearEvents();
     this.input.consumePulses(); // the click that pressed Play is not a pulse
@@ -249,6 +275,7 @@ export class Game {
     this.lastScore = 0;
     this.pendingPoints = 0;
     this.pendingTimer = 0;
+    this.lastTick = -1;
     this.showScreen(null, true);
   }
 
@@ -262,6 +289,7 @@ export class Game {
     this.burst.t = -1;
     this.hud.setMode(null);
     this.refreshDaily();
+    this.showPickedMode(); // the run may have set a new best
     this.showScreen('menu', false);
   }
 
@@ -280,8 +308,8 @@ export class Game {
   /** Enter / Start: the obvious next thing on whatever screen is up. */
   private confirm(): void {
     if (this.paused) this.togglePause();
-    else if (this.screen === 'menu') this.startRun({ kind: 'normal' });
-    else if (this.overShown) this.startRun(this.replayMode());
+    else if (this.screen === 'menu') this.startRun(this.pickedRun());
+    else if (this.overShown) this.startRun(this.replay());
   }
 
   /** Controller B / Back. */
@@ -480,6 +508,7 @@ export class Game {
     const shattered = st[S.EV_SHATTERED]!;
     const grazes = st[S.EV_GRAZES]!;
     const prisms = st[S.EV_PRISMS]!;
+    const catches = st[S.EV_CATCHES]!;
     let tone: PopupTone | null = null;
     const raise = (t: PopupTone) => {
       if (tone === null || TONE_PRIORITY[t] > TONE_PRIORITY[tone]) tone = t;
@@ -489,6 +518,14 @@ export class Game {
       this.stats.sparks += collected;
       this.sound.collect(st[S.COMBO]!);
       raise('spark');
+    }
+    if (catches > 0) {
+      this.stats.shards += catches;
+      this.sound.collect(st[S.COMBO]!);
+      this.sound.shatter();
+      this.effects.burst(px, py, 7 * catches, 260);
+      this.pad.rumble(40, 0, 0.3);
+      raise('shatter');
     }
     if (shattered > 0) {
       this.stats.shards += shattered;
@@ -529,7 +566,7 @@ export class Game {
       this.flash = 1;
       this.shake = 14;
       this.hitStop = 0.08;
-      this.hud.popup(px, py - 30, '−1', 'hit');
+      this.hud.popup(px, py - 30, st[S.TIME_LEFT]! >= 0 ? '−5 s' : '−1', 'hit');
       this.effects.burst(px, py, 26, 300);
       this.pad.rumble(240, 0.9, 0.5);
       navigator.vibrate?.(60);
@@ -541,6 +578,7 @@ export class Game {
     }
 
     this.collectPoints(st, tone, dt);
+    this.tickClock(st);
 
     if (this.phase === Phase.GameOver && this.gameOverAt < 0) {
       this.gameOverAt = this.time;
@@ -554,6 +592,24 @@ export class Game {
       this.overShown = true;
       this.showGameOver(st);
     }
+  }
+
+  /** One tick per second as a timed run closes. */
+  private tickClock(st: Float32Array): void {
+    const left = Math.ceil(st[S.TIME_LEFT]!);
+    if (this.phase !== Phase.Playing || left < 1 || left > LOW_TIME || left === this.lastTick) return;
+    this.lastTick = left;
+    this.sound.tick(left);
+  }
+
+  /** Whether the run is about to end, in whatever way this mode ends one. */
+  private nearlyOver(st: Float32Array): boolean {
+    if (this.phase !== Phase.Playing) return false;
+    const { key, clock } = this.current.variant;
+    if (clock > 0) return st[S.TIME_LEFT]! <= LOW_TIME;
+    if (key === 'hunter') return st[S.ENERGY]! < LOW_LIGHT;
+    // The last hit, except under rules that start on one point of health.
+    return st[S.HEALTH] === 1 && st[S.MAX_HEALTH]! > 1;
   }
 
   /** Gathers score gains into one "+N" popup per short window. */
@@ -582,29 +638,27 @@ export class Game {
   /** Saves the current run's score if it is a new best. Safe to call at any time. */
   private recordScore(): { best: number; newBest: boolean } {
     const score = this.phase === Phase.Attract ? 0 : this.engine.state[S.SCORE]!;
-    if (this.mode.kind === 'daily') {
-      const { key } = this.mode;
+    if (this.current.kind === 'daily') {
+      const { key } = this.current;
       const previous = readDailyBest(key);
       if (score > previous) writeDailyBest(key, score);
       return { best: Math.max(previous, score), newBest: score > previous };
     }
-    const newBest = score > this.best;
-    if (newBest) {
-      this.best = score;
-      writeBest(score);
-      this.hud.setBest(score);
-    }
-    return { best: this.best, newBest };
+    const { variant } = this.current;
+    if (!variant.ranked) return { best: 0, newBest: false };
+    const previous = readBest(variant);
+    if (score > previous) writeBest(variant, score);
+    return { best: Math.max(previous, score), newBest: score > previous };
   }
 
   private showGameOver(st: Float32Array): void {
     const score = st[S.SCORE]!;
     const wave = st[S.WAVE]!;
     const { best, newBest } = this.recordScore();
-    let label: string | null = null;
+    let label = this.current.variant === CLASSIC ? null : this.current.variant.name;
     this.lastRun = null;
-    if (this.mode.kind === 'daily') {
-      const { key, mutator } = this.mode;
+    if (this.current.kind === 'daily') {
+      const { key, mutator } = this.current;
       label = `Daily · ${key} · ${MUTATORS[mutator]?.name ?? ''}`;
       this.lastRun = { key, mutator, score, wave };
     }
@@ -617,8 +671,9 @@ export class Game {
       shards: this.stats.shards,
       grazes: this.stats.grazes,
       novas: this.stats.novas,
+      variant: this.current.variant,
       mode: label,
-      share: this.mode.kind === 'daily',
+      share: this.current.kind === 'daily',
     });
     this.screen = 'over';
   }
@@ -635,9 +690,7 @@ export class Game {
     const dangerTarget = playing ? clamp(st[S.SHARDS_ACTIVE]! / 200, 0, 1) : 0;
     this.danger = approach(this.danger, dangerTarget, 1, dt);
     this.visibility = approach(this.visibility, playing ? 1 : 0, playing ? 6 : 2.5, dt);
-    // A last-hit warning, except in modes that start on one point of health.
-    const lastHit = playing && st[S.HEALTH] === 1 && st[S.MAX_HEALTH]! > 1;
-    this.lowHealth = approach(this.lowHealth, lastHit ? 1 : 0, 3, dt);
+    this.lowHealth = approach(this.lowHealth, this.nearlyOver(st) ? 1 : 0, 3, dt);
     if (this.burst.t >= 0) {
       this.burst.t += dt;
       if (this.burst.t > 2) this.burst.t = -1;
@@ -681,6 +734,7 @@ export class Game {
       aberration: calm ? 0 : this.flash * 1.5 + this.pulseGlow * 0.6 + this.nova * 0.8,
       shakeX: (Math.random() * 2 - 1) * this.shake,
       shakeY: (Math.random() * 2 - 1) * this.shake,
+      prey: this.phase !== Phase.Attract && this.current.variant.key === 'hunter',
       lowHealth: this.lowHealth,
       nova: this.nova,
       burst: this.burst,
@@ -702,13 +756,16 @@ export class Game {
         energy: st[S.ENERGY]!,
         pulseCost: st[S.PULSE_COST]!,
         pulseReady: st[S.PULSE_READY]! > 0,
+        timeLeft: st[S.TIME_LEFT]!,
+        warn: this.current.variant !== CLASSIC && this.nearlyOver(st),
       });
     }
     if (!this.debugOn) return;
     this.debugClock += dt;
     if (this.debugClock < 0.25) return;
     this.debugClock = 0;
-    const mode = this.mode.kind === 'daily' ? `daily ${this.mode.key} (${MUTATORS[this.mode.mutator]?.name})` : 'normal';
+    const run = this.current;
+    const mode = run.kind === 'daily' ? `daily ${run.key} (${MUTATORS[run.mutator]?.name})` : run.variant.key;
     this.hud.debug(
       [
         `fps        ${this.fps.toFixed(0)}`,
@@ -722,23 +779,6 @@ export class Game {
         `trails     ${this.renderer.hdr ? 'RGBA16F' : 'RGBA8'}`,
       ].join('\n'),
     );
-  }
-}
-
-function readBest(): number {
-  try {
-    const n = Number(localStorage.getItem(BEST_KEY));
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeBest(score: number): void {
-  try {
-    localStorage.setItem(BEST_KEY, String(Math.floor(score)));
-  } catch {
-    /* storage blocked: best score lasts for this session only */
   }
 }
 

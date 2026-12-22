@@ -6,7 +6,7 @@
 //! buffers straight out of linear memory.
 //!
 //! ```text
-//!  JS: dl_start / dl_start_seeded     ──► a run (normal or daily)
+//!  JS: dl_start / dl_start_seeded     ──► a run (any mode, or the daily)
 //!  JS: dl_set_target / dl_request_pulse ──► World::step (fixed 120 Hz)
 //!  JS: Float32Array(memory, dl_render_ptr) ◄── particles [x, y, size, tint]
 //!  JS: Float32Array(memory, dl_state_ptr)  ◄── score, health, rings, events
@@ -15,11 +15,13 @@
 pub mod abi;
 pub mod field;
 pub mod grid;
+pub mod mode;
 pub mod mutator;
 pub mod noise;
 pub mod rng;
 pub mod world;
 
+pub use mode::Mode;
 pub use mutator::Mutator;
 pub use world::{Kind, Phase, World};
 
@@ -94,11 +96,13 @@ pub unsafe extern "C" fn dl_request_pulse(world: *mut World) {
     unsafe { world_mut(world) }.request_pulse();
 }
 
+/// Starts a run of the given [`Mode`] id. Unknown ids play as Classic.
+///
 /// # Safety
 /// `world` must be a live handle from [`dl_world_new`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dl_start(world: *mut World) {
-    unsafe { world_mut(world) }.start();
+pub unsafe extern "C" fn dl_start(world: *mut World, mode: u32) {
+    unsafe { world_mut(world) }.start_mode(Mode::from_id(mode));
 }
 
 /// Ends any run and returns to the title screen.
@@ -171,7 +175,7 @@ mod tests {
             assert!(!w.is_null());
             assert_eq!(dl_particle_count(w), 2_000);
 
-            dl_start(w);
+            dl_start(w, 0);
             dl_set_target(w, 100.0, 100.0, 1);
             for _ in 0..240 {
                 dl_step(w, 1.0 / 120.0);

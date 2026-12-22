@@ -3,7 +3,7 @@
 [![CI](https://github.com/BontoJamesRod/game/actions/workflows/ci.yml/badge.svg)](https://github.com/BontoJamesRod/game/actions/workflows/ci.yml)
 [![Deploy](https://github.com/BontoJamesRod/game/actions/workflows/pages.yml/badge.svg)](https://bontojamesrod.github.io/game/)
 
-**Steer a point of light through a living current.** Driftlight is an abstract survival game for the browser. Its particle simulation is written in Rust and compiled to WebAssembly; everything you see is drawn by a multi-pass WebGL2 pipeline.
+**Steer a point of light through a living current.** Driftlight is an abstract survival game for the browser, with four ways to play and a daily challenge. Its particle simulation is written in Rust and compiled to WebAssembly; everything you see is drawn by a multi-pass WebGL2 pipeline.
 
 ![Gameplay: the player's shockwave has just cleared a hole in the particle field](docs/gameplay.jpg)
 
@@ -20,11 +20,24 @@
 | **Menus** | Click, <kbd>Tab</kbd>, <kbd>Enter</kbd> | D-pad or stick to move, A to choose, B to go back |
 
 - **Sparks** (gold) are what you're after. Each one adds points and pulse energy, and every 8 in a row raises your multiplier, up to ×8. Let 2.4 seconds pass without one and the combo resets.
-- **Shards** (red diamonds) are the threat. They drift in from the edges and hunt you. Three hits and the light goes out.
+- **Shards** (red diamonds) are the threat. They drift in from the edges and hunt you. In Classic, three hits and the light goes out.
 - A **pulse** shatters every shard its wavefront crosses and blasts the current outward.
 - **Graze** an armed shard (pass close without touching it) for bonus points and energy. A graze also keeps your combo alive.
 - A **prism** (rainbow crystal) first appears 12 to 18 seconds into a run, then 18 to 28 seconds after the last one is taken or fades. It stays for 9 seconds. Grab it to set off a **nova**: a free shockwave that crosses the whole screen, a full energy bar and a moment of invulnerability.
-- Each **wave** lasts 22 seconds. The swarm then grows, hunts harder, and the current speeds up.
+- Each **wave** lasts 22 seconds in Classic. The swarm then grows, hunts harder, and the current speeds up.
+
+### Modes
+
+Pick one on the title screen. They share the same engine and controls but have different rules, and each keeps its own best score.
+
+| Mode | How it plays | How it ends |
+|---|---|---|
+| **Classic** | Endless waves, three points of health | Three hits |
+| **Rush** | 90 seconds to score all you can. Waves come every 15 seconds and prisms more often. | Time runs out. A hit costs 5 seconds and your combo. |
+| **Hunter** | The roles are reversed: shards turn green and run from *you*. Catch them to feed your light. A pulse drags them closer but burns light. | Your light drains, faster each wave, until it is gone |
+| **Zen** | No shards and no waves, and pulses are free | When you leave |
+
+![Hunter mode: green shards scatter from the player, whose light is burning down](docs/hunter.jpg)
 
 ### Daily challenge
 
@@ -49,11 +62,12 @@ The seed comes from the date (FNV-1a hash of `YYYY-MM-DD`), so everyone gets the
 
 The game is split down the middle. **Rust owns the simulation** and **TypeScript owns everything the player sees and hears**. They meet at a deliberately tiny boundary.
 
-- **A dependency-free Rust engine with a hand-written C ABI.** There is no `wasm-bindgen` or other glue code, and the module has zero imports. The 78 KB `.wasm` exports 15 `dl_*` functions plus its memory.
+- **A dependency-free Rust engine with a hand-written C ABI.** There is no `wasm-bindgen` or other glue code, and the module has zero imports. The 80 KB `.wasm` exports 15 `dl_*` functions plus its memory.
 - **Zero-copy rendering.** The engine writes `[x, y, size, tint]` for every particle into a buffer that stays at one address. JavaScript wraps that memory in a `Float32Array` and hands it straight to `gl.bufferData`. Nothing is serialised or copied in between. The views are rebuilt automatically if WebAssembly memory grows.
 - **Deterministic simulation.** A seeded xorshift RNG, a fixed 120 Hz timestep and no hidden global state mean the same seed and inputs always produce bit-identical output. The daily challenge is built on this: `dl_start_seeded` restarts the gameplay RNG, flow field and clock from the date's seed.
 - **Graphics settings can't change the game.** Sparks, the prism and shards come from fixed pools sized by the arena alone. The particle budget only decides how much cosmetic dust there is. A test runs one seeded game in two worlds with different creation seeds and budgets (2,000 vs 9,000 particles), and checks that every gameplay value matches bit for bit.
-- **Swept collisions.** A shockwave remembers its radius from the previous step, and any shard between the two radii is caught. That way the screen-wide nova, which moves 1,500 px/s, can't skip over a shard, even with a large timestep. A graze uses entry and exit margins (hysteresis), so a shard hovering at the edge can't farm points.
+- **Swept collisions.** A shockwave remembers its radius from the previous step, and any shard between the two radii is caught. That way the nova, which crosses any screen in 0.75 seconds, can't skip over a shard, even with a large timestep. A graze uses entry and exit margins (hysteresis), so a shard hovering at the edge can't farm points.
+- **Game modes are data.** A mode is one `Rules` value in [`engine/src/mode.rs`](engine/src/mode.rs): what drains, what ends the run, whether shards hunt or flee. The daily's mutators scale the numbers on top. The simulation has no per-mode code paths beyond reading those rules.
 - **Divergence-free flow field.** Particles follow the *curl* of layered gradient noise, so they swirl and braid instead of collapsing into sinks. The field is baked onto a coarse grid 30 times a second and sampled bilinearly. That makes each particle's lookup a few multiply-adds instead of four noise evaluations.
 - **Spatial hashing by counting sort.** The swarm's separation forces use a uniform grid that is rebuilt every step in O(n) with no allocations.
 - **Struct-of-arrays layout.** Positions, velocities and kinds live in parallel `Vec`s in fixed slots, so the hot loop walks contiguous memory and nothing allocates after start-up.
@@ -61,7 +75,7 @@ The game is split down the middle. **Rust owns the simulation** and **TypeScript
   1. A domain-warped fractal-noise "aurora", rendered at half resolution because it is soft anyway.
   2. A trail buffer faded toward black each frame, using half-float (`RGBA16F`) storage when available. On 8-bit targets it falls back to multiply plus a tiny subtract, which keeps trails from ghosting forever.
   3. Every particle splatted additively as a shaped point sprite: soft motes, flared sparks, hard-edged diamonds, a spinning rainbow prism. A second, much smaller sprite layer from TypeScript adds the player's comet trail and the death burst.
-  4. A composite pass that turns each shockwave into an expanding refractive lens. It then adds the player, chromatic aberration on hits, a rainbow edge bloom on a nova, a red pulse on your last point of health, the death shockwave, a vignette, filmic tone mapping and grain.
+  4. A composite pass that turns each shockwave into an expanding refractive lens. It then adds the player, chromatic aberration on hits, a rainbow edge bloom on a nova, a red pulse when a run is nearly over, the death shockwave, a vignette, filmic tone mapping and grain.
 - **Game feel.** Hit-stop on a hit, slow motion on a nova and at death, floating score popups, and controller rumble.
 - **Procedural audio.** Every sound is synthesised live with the Web Audio API: notes that climb a pentatonic scale as your combo grows, a drone that brightens with your multiplier, and a short echo for space. The repo has no audio files.
 - **Accessibility and polish.** It honours `prefers-reduced-motion` (no screen shake or aberration) and has a screen-shake switch. It is fully playable with a keyboard or a gamepad, and the on-screen hints follow whichever you're using. It pauses when you switch tabs, survives a lost WebGL context, and lays itself out for phones.
@@ -87,7 +101,7 @@ flowchart LR
     World --> RB
     World --> SB
   end
-  Game -- "dl_start_seeded / dl_set_target / dl_request_pulse / dl_step" --> World
+  Game -- "dl_start / dl_start_seeded / dl_set_target / dl_request_pulse / dl_step" --> World
   RB -- "Float32Array view, zero-copy" --> Renderer
   SB -- "Float32Array view" --> Game
 ```
@@ -142,26 +156,28 @@ npm run dev
 
 ## Tests
 
-- **66 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
+- **78 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
   - seeded runs that match across particle budgets and world seeds;
+  - each mode: how it ends, what a hit costs, prey fleeing and being caught, and rules not leaking into the next run;
   - each mutator;
   - the prism's schedule and nova;
   - a nova that can't tunnel past shards at a large timestep;
   - grazes, including hysteresis, no graze on a hit, and none while invulnerable;
   - quitting to the title screen.
-- **62 TypeScript tests** cover:
+- **72 TypeScript tests** cover:
   - input and layout helpers, gamepad dead zones and D-pad vectors;
   - daily seeds, mutator choice and the countdown;
+  - the mode table, the countdown clock and per-mode best scores;
   - settings parsing that tolerates broken storage;
   - the sprite-effects system.
   
-  They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances and across particle budgets, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
+  They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances and across particle budgets, modes, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `rustfmt`, `clippy -D warnings`, both test suites and a production build on every push and pull request.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `rustfmt`, `clippy -D warnings`, both test suites and a production build on every push to `main` and every pull request.
 
 ## Deploying
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds and publishes the game to GitHub Pages on every push to `main`. Turn it on once under **Settings → Pages → Build and deployment → Source: GitHub Actions**. The build uses relative asset paths, so it works from any sub-path.
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs both test suites, then builds and publishes the game to GitHub Pages on every push to `main`. Turn it on once under **Settings → Pages → Build and deployment → Source: GitHub Actions**. The build uses relative asset paths, so it works from any sub-path.
 
 ## Project layout
 
@@ -170,6 +186,7 @@ engine/                 Rust simulation (compiled to WebAssembly)
   src/lib.rs            C ABI exported to JavaScript
   src/abi.rs            shared buffer layout (mirrored in src/abi.ts)
   src/world.rs          particles, player, shockwaves, prism, grazes, scoring, waves + tests
+  src/mode.rs           rules for Classic, Rush, Hunter and Zen
   src/mutator.rs        daily-challenge rule changes
   src/field.rs          curl-noise flow field baked to a grid
   src/grid.rs           counting-sort spatial hash
@@ -185,6 +202,7 @@ src/                    TypeScript front end
   audio.ts              procedural Web Audio sound
   input.ts              mouse, touch and keyboard steering
   gamepad.ts            Gamepad API polling, dead zones, edge-detected buttons
+  modes.ts              mode names and copy, per-mode best scores
   daily.ts              date → seed and mutator, countdown, share text
   settings.ts           quality, shake and volume, persisted
   hud.ts                DOM overlay: HUD, menus, popups, focus navigation
@@ -198,6 +216,16 @@ scripts/build-wasm.mjs  cargo build + copy the module for Vite
 - **Why a fixed timestep?** Physics that depends on frame rate behaves differently at 60 Hz and 144 Hz. A fixed 120 Hz step makes the game feel identical on every display and makes the simulation deterministic.
 - **Why let the GPU draw the player and shockwaves analytically?** They are drawn as signed-distance shapes in the composite shader, not as sprites. That keeps them razor sharp at any size or pixel density, and lets a shockwave bend the light behind it.
 
+## Known issues
+
+- **The daily depends on window size.** The arena is the browser window, so two players get the identical run only at the same size.
+- **Slow devices run in slow motion.** The game takes at most 8 simulation steps per frame. Below 15 frames per second it slows down rather than skipping ahead, which makes a run easier.
+- **Scores are honour-system.** Best scores live in the browser's storage and can be edited there. A public leaderboard would need server-side replay checks.
+- **The title screen scrolls on phones held sideways.** It does not fit in under about 560 pixels of height.
+- **No browser tests in CI.** The engine and helpers are tested on every push, but the menus, HUD and shaders are only checked by hand and with local play-test scripts.
+
+Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issues/new).
+
 ## Ideas for later
 
 - Run the simulation in a Web Worker with `SharedArrayBuffer`, so physics and rendering overlap.
@@ -205,6 +233,7 @@ scripts/build-wasm.mjs  cargo build + copy the module for Vite
 - Shareable replays: record the inputs of a daily run and play them back through the deterministic engine.
 - A fixed logical arena for the daily challenge, so every screen size plays the identical run.
 - An online daily leaderboard.
+- Playwright smoke tests in CI that start each mode in a real browser.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 

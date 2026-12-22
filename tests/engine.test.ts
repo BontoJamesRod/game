@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FLOATS_PER_PARTICLE, Kind, MAX_ENERGY, MAX_HEALTH, PULSE_COST, Phase, S } from '../src/abi';
 import { Engine, type WorldOptions } from '../src/engine';
+import { MODES } from '../src/modes';
 
 const WASM_PATH = fileURLToPath(new URL('../src/generated/driftlight_engine.wasm', import.meta.url));
 const DT = 1 / 120;
@@ -214,5 +215,43 @@ describe('simulation through the wrapper', () => {
     expect(big.state[S.PHASE]).toBe(Phase.Playing);
     first.dispose();
     big.dispose();
+  });
+});
+
+describe('modes', () => {
+  it('every mode in src/modes.ts starts the matching engine mode', async () => {
+    const engine = await make();
+    for (const mode of MODES) {
+      engine.start(mode.id);
+      engine.step(DT);
+      expect(engine.state[S.PHASE]).toBe(Phase.Playing);
+      expect(engine.state[S.MODE]).toBe(mode.id);
+      if (mode.clock > 0) expect(engine.state[S.TIME_LEFT]).toBeCloseTo(mode.clock, 1);
+      else expect(engine.state[S.TIME_LEFT]).toBe(-1);
+    }
+    engine.dispose();
+  });
+
+  it('only Classic has lives', async () => {
+    const engine = await make();
+    for (const mode of MODES) {
+      engine.start(mode.id);
+      expect(engine.state[S.MAX_HEALTH]).toBe(mode.key === 'classic' ? MAX_HEALTH : 0);
+    }
+    engine.dispose();
+  });
+
+  it('Hunter burns light; Zen pulses are free', async () => {
+    const engine = await make();
+    engine.start(2);
+    engine.setTarget(0, 0, false);
+    run(engine, 1);
+    expect(engine.state[S.ENERGY]).toBeLessThan(MAX_ENERGY);
+    engine.start(3);
+    engine.pulse();
+    run(engine, 0.1);
+    expect(engine.state[S.EV_PULSES]).toBe(1);
+    expect(engine.state[S.ENERGY]).toBe(MAX_ENERGY);
+    engine.dispose();
   });
 });

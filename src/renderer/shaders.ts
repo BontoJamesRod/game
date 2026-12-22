@@ -122,6 +122,7 @@ void main() {
 export const POINTS_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform float uTime;
+uniform float uPrey;       // 1 when shards are prey rather than a threat
 in float vKind;
 in float vBright;
 out vec4 outColor;
@@ -159,7 +160,10 @@ void main() {
     float body = smoothstep(0.55, 0.45, m);
     float edge = smoothstep(0.12, 0.0, abs(m - 0.5));
     a = (body * 0.5 + edge * 0.95 + exp(-m * 3.5) * 0.35) * vBright;
-    col = mix(vec3(1.00, 0.16, 0.40), vec3(1.00, 0.66, 0.86), edge);
+    // Red hurts, green is prey (Hunter mode).
+    vec3 fill = mix(vec3(1.00, 0.16, 0.40), vec3(0.20, 1.00, 0.45), uPrey);
+    vec3 line = mix(vec3(1.00, 0.66, 0.86), vec3(0.78, 1.00, 0.80), uPrey);
+    col = mix(fill, line, edge);
   } else if (vKind < 3.5) {
     // Prism: a spinning six-pointed crystal with a white-hot heart. It is the
     // only sprite that changes colour, so the rare power-up reads at a glance;

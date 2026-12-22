@@ -34,7 +34,7 @@
         </div>
       </div>
       <div class="hud-corner hud-right">
-        <span class="label">Wave</span>
+        <span id="hud-wave-label" class="label">Wave</span>
         <span id="hud-wave" class="wave">1</span>
         <span class="track wave-track"><i id="hud-wave-bar"></i></span>
         <span id="hud-mode" class="chip" hidden></span>
@@ -42,7 +42,7 @@
       <div class="hud-bottom">
         <div id="hud-health" class="health" role="img" aria-label="Health"></div>
         <div id="hud-energy-wrap" class="energy" data-ready="false">
-          <span class="label">Pulse</span>
+          <span id="hud-energy-label" class="label">Pulse</span>
           <span class="track energy-track"><i id="hud-energy"></i><b id="energy-cost" class="cost"></b></span>
         </div>
       </div>
@@ -52,13 +52,16 @@
       <div class="panel menu">
         <p class="eyebrow">An abstract survival game</p>
         <h1 class="title">Driftlight</h1>
-        <p class="lede">
-          Steer a point of light through a living current. Gather sparks to build your multiplier. Break the dark
-          shards with shockwaves, or brush past them for bonus points.
-        </p>
+        <div class="modes" role="group" aria-label="Game mode">
+          <button class="btn mode" type="button" data-mode="classic" aria-pressed="true">Classic</button>
+          <button class="btn mode" type="button" data-mode="rush" aria-pressed="false">Rush</button>
+          <button class="btn mode" type="button" data-mode="hunter" aria-pressed="false">Hunter</button>
+          <button class="btn mode" type="button" data-mode="zen" aria-pressed="false">Zen</button>
+        </div>
+        <p id="menu-lede" class="lede" aria-live="polite">Steer a point of light through a living current.</p>
         <ul class="legend" aria-label="What things mean">
           <li><span class="swatch spark" aria-hidden="true"></span>Spark: gather it</li>
-          <li><span class="swatch shard" aria-hidden="true"></span>Shard: dodge it or pulse it</li>
+          <li id="menu-shard-item"><span class="swatch shard" aria-hidden="true"></span><span id="menu-shard">Shard: dodge it or pulse it</span></li>
           <li><span class="swatch prism" aria-hidden="true"></span>Prism: grab it for a nova</li>
         </ul>
         <button id="btn-play" class="btn primary" type="button">Play</button>
@@ -135,13 +138,13 @@
     <section id="screen-over" class="screen" hidden>
       <div class="panel">
         <p id="over-mode" class="chip over-mode" hidden></p>
-        <p class="eyebrow">The light went out</p>
+        <p id="over-title" class="eyebrow">The light went out</p>
         <p id="over-score" class="final">0</p>
         <p id="over-best-flag" class="new-best" hidden>New best</p>
         <dl class="stats">
           <div><dt>Wave</dt><dd id="over-wave">1</dd></div>
           <div><dt>Sparks</dt><dd id="over-sparks">0</dd></div>
-          <div><dt>Shards broken</dt><dd id="over-shards">0</dd></div>
+          <div><dt id="over-shards-label">Shards broken</dt><dd id="over-shards">0</dd></div>
           <div><dt>Grazes</dt><dd id="over-grazes">0</dd></div>
           <div><dt>Novas</dt><dd id="over-novas">0</dd></div>
           <div><dt>Best</dt><dd id="over-best">0</dd></div>
