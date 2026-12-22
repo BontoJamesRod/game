@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { S, expect, test } from './game';
+import { LONG, S, expect, test } from './game';
 
 test('the light follows the mouse and a click fires a pulse', async ({ game, page }) => {
   await game.play();
@@ -37,7 +37,7 @@ test('quitting from pause keeps a new best score', async ({ game, page }) => {
         await page.mouse.move(400 + Math.cos(a) * 300, 250 + Math.sin(a * 1.7) * 180);
         return game.read(S.SCORE);
       },
-      { intervals: [80], timeout: 40_000 },
+      { intervals: [80], timeout: LONG },
     )
     .toBeGreaterThan(0);
   await page.keyboard.press('Escape');

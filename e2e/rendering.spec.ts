@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from './game';
+import { LONG, expect, test } from './game';
 
 /** Counts canvas pixels by colour, with the HUD and menus hidden. */
 async function pixels(page: Page) {
@@ -32,12 +32,12 @@ test('the title screen draws glowing particles and gold sparks', async ({ page, 
 
 test('shards are red when they hunt and green when they are prey', async ({ game, page }) => {
   await game.play('rush');
-  await expect.poll(async () => (await pixels(page)).rose, { timeout: 25_000 }).toBeGreaterThan(100);
+  await expect.poll(async () => (await pixels(page)).rose, { timeout: LONG }).toBeGreaterThan(100);
   expect((await pixels(page)).green).toBeLessThan(20);
   await page.keyboard.press('Escape');
   await game.$('btn-quit').click();
   await game.play('hunter');
-  await expect.poll(async () => (await pixels(page)).green, { timeout: 25_000 }).toBeGreaterThan(100);
+  await expect.poll(async () => (await pixels(page)).green, { timeout: LONG }).toBeGreaterThan(100);
   expect((await pixels(page)).rose).toBeLessThan(20);
 });
 

@@ -7,6 +7,9 @@ import { toScreen } from '../src/view';
 
 export { expect, Phase, S };
 
+/** For waits on something the game does in its own time, such as a run ending. */
+export const LONG = 90_000;
+
 export type ModeKey = 'classic' | 'rush' | 'hunter' | 'zen';
 
 export class GameDriver {

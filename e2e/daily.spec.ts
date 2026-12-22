@@ -1,4 +1,4 @@
-import { GameDriver, S, expect, test } from './game';
+import { GameDriver, LONG, S, expect, test } from './game';
 
 // The daily's rules depend on the date, so every test plays the same day.
 const DAY = '2026-12-22'; // Overcharged
@@ -19,7 +19,7 @@ test('a finished daily can be copied and keeps its own best', async ({ game, pag
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await game.playDailyUntouched();
   await expect(game.$('hud-mode')).toHaveText('Daily · Overcharged');
-  await game.expectScreen('over', 50_000);
+  await game.expectScreen('over', LONG);
   await expect(game.$('over-mode')).toHaveText(`Daily · ${DAY} · Overcharged`);
   await game.$('btn-share').click();
   await expect(game.$('btn-share')).toHaveText('Copied');
@@ -62,7 +62,7 @@ test('the run is the same in every window', async ({ browser }) => {
       );
       await game.playDailyUntouched();
       expect((await game.view()).arena).toEqual({ width: 1280, height: 720 });
-      await expect.poll(() => game.read(S.TIME), { timeout: 45_000 }).toBeGreaterThan(5);
+      await expect.poll(() => game.read(S.TIME), { timeout: LONG }).toBeGreaterThan(5);
       const log = await page.evaluate(() => (window as unknown as { runLog: Record<string, string> }).runLog);
       expect(game.errors).toEqual([]);
       await context.close();
