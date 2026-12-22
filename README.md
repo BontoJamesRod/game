@@ -142,7 +142,7 @@ npm run dev
 
 ## Tests
 
-- **64 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
+- **66 Rust tests** cover the core: RNG distribution, noise bounds and continuity, flow-field divergence, spatial-grid correctness against brute force, and gameplay rules. The rules include scoring and combos, shard arming and invulnerability, pulses and cooldowns, shockwave shattering, wave escalation, resizing, junk input, determinism and the raw C ABI. Newer tests cover:
   - seeded runs that match across particle budgets and world seeds;
   - each mutator;
   - the prism's schedule and nova;

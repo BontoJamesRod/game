@@ -150,7 +150,11 @@ export class Game {
     b.again.addEventListener('click', () => this.startRun(this.replayMode()));
     b.restart.addEventListener('click', () => this.startRun(this.replayMode()));
     b.resume.addEventListener('click', () => this.togglePause());
-    b.mute.addEventListener('click', () => this.toggleMute());
+    b.mute.addEventListener('click', () => {
+      this.toggleMute();
+      // Mid-run, a focused button would swallow the next Space (pulse).
+      if (this.screen === null) b.mute.blur();
+    });
     b.settings.addEventListener('click', () => this.openSettings());
     b.settingsBack.addEventListener('click', () => this.closeSettings());
     b.quality.addEventListener('click', () => this.cycleQuality());
@@ -220,6 +224,7 @@ export class Game {
 
   private startRun(mode: Mode): void {
     this.sound.unlock();
+    this.recordScore(); // restarting from pause still counts
     this.mode = mode;
     if (mode.kind === 'daily') {
       this.engine.startSeeded(seedFromKey(mode.key), mode.mutator);
@@ -248,6 +253,7 @@ export class Game {
   }
 
   private toMenu(): void {
+    this.recordScore(); // so does quitting
     this.engine.attract();
     this.engine.clearEvents();
     this.paused = false;
@@ -573,29 +579,34 @@ export class Game {
     }
   }
 
+  /** Saves the current run's score if it is a new best. Safe to call at any time. */
+  private recordScore(): { best: number; newBest: boolean } {
+    const score = this.phase === Phase.Attract ? 0 : this.engine.state[S.SCORE]!;
+    if (this.mode.kind === 'daily') {
+      const { key } = this.mode;
+      const previous = readDailyBest(key);
+      if (score > previous) writeDailyBest(key, score);
+      return { best: Math.max(previous, score), newBest: score > previous };
+    }
+    const newBest = score > this.best;
+    if (newBest) {
+      this.best = score;
+      writeBest(score);
+      this.hud.setBest(score);
+    }
+    return { best: this.best, newBest };
+  }
+
   private showGameOver(st: Float32Array): void {
     const score = st[S.SCORE]!;
     const wave = st[S.WAVE]!;
-    let best: number;
-    let newBest: boolean;
+    const { best, newBest } = this.recordScore();
     let label: string | null = null;
+    this.lastRun = null;
     if (this.mode.kind === 'daily') {
       const { key, mutator } = this.mode;
-      const previous = readDailyBest(key);
-      newBest = score > previous;
-      if (newBest) writeDailyBest(key, score);
-      best = Math.max(previous, score);
       label = `Daily · ${key} · ${MUTATORS[mutator]?.name ?? ''}`;
       this.lastRun = { key, mutator, score, wave };
-    } else {
-      newBest = score > this.best;
-      if (newBest) {
-        this.best = score;
-        writeBest(score);
-        this.hud.setBest(score);
-      }
-      best = this.best;
-      this.lastRun = null;
     }
     this.hud.showGameOver({
       score,

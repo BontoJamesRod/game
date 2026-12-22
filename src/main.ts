@@ -27,10 +27,13 @@ async function boot(): Promise<void> {
     const override = readNumberParam(params, 'particles');
     const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
     // `?particles=N` pins the budget (for benchmarking); otherwise quality scales it.
-    const capacityFor = (quality: Quality) =>
-      override !== null
-        ? particleBudget(width, height, { override })
-        : clamp(Math.round(particleBudget(width, height, { coarsePointer }) * QUALITY_SCALE[quality]), 1_000, 40_000);
+    // Measured on each call, so changing quality after a resize fits the new window.
+    const capacityFor = (quality: Quality) => {
+      const v = viewport();
+      return override !== null
+        ? particleBudget(v.width, v.height, { override })
+        : clamp(Math.round(particleBudget(v.width, v.height, { coarsePointer }) * QUALITY_SCALE[quality]), 1_000, 40_000);
+    };
 
     const renderer = new Renderer(canvas);
     const engine = await Engine.load(wasmUrl, {

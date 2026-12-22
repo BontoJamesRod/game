@@ -94,15 +94,16 @@ export class Input {
         e.preventDefault();
         if (!e.repeat) this.pulses++;
         break;
+      // Toggles ignore auto-repeat, or holding the key would flicker them.
       case 'Escape':
       case 'KeyP':
-        this.handlers.onPause();
+        if (!e.repeat) this.handlers.onPause();
         break;
       case 'KeyM':
-        this.handlers.onMute();
+        if (!e.repeat) this.handlers.onMute();
         break;
       case 'Backquote':
-        this.handlers.onDebug();
+        if (!e.repeat) this.handlers.onDebug();
         break;
       case 'Enter':
         if (!onButton) this.handlers.onConfirm();

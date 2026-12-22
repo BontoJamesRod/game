@@ -14,6 +14,14 @@ All notable changes to Driftlight. The format follows [Keep a Changelog](https:/
 - **More feedback.** Floating score popups, hit-stop on hits, slow motion on novas and at death, a comet trail behind the player, a death burst, a red edge pulse on your last point of health, and new sounds for grazes, prisms and novas.
 - Quit to menu from the pause screen, and back to the menu from game over.
 
+### Fixed
+
+- Clicking the speaker button during a run made <kbd>Space</kbd> toggle the sound instead of firing a pulse.
+- Quitting or restarting from the pause screen lost a new best score.
+- Holding <kbd>Esc</kbd>, <kbd>M</kbd> or <kbd>`</kbd> toggled over and over.
+- The player's glow used `pow()` on a negative number, which is undefined in GLSL and could draw garbage on some GPUs.
+- GitHub Pages deployed without running the tests first.
+
 ### Changed
 
 - Engine ABI v2: `dl_start_seeded` and `dl_attract`, plus nine new fields in the state block.

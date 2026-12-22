@@ -74,9 +74,9 @@ pub mod tuning {
     pub const PRISM_PICKUP: f32 = 16.0;
     pub const PRISM_FLOW_SPEED: f32 = 26.0;
     pub const PRISM_POINTS: u32 = 100;
-    /// The nova a prism sets off: a free shockwave that crosses the screen.
-    pub const NOVA_RADIUS: f32 = 1_100.0;
-    pub const NOVA_SPEED: f32 = 1_500.0;
+    /// The nova a prism sets off: a free shockwave that reaches the farthest
+    /// corner of the arena, whatever its size, in this many seconds.
+    pub const NOVA_TIME: f32 = 0.75;
     pub const NOVA_INVULNERABLE: f32 = 1.2;
 }
 
@@ -173,6 +173,11 @@ pub fn shard_target_for(wave: u32) -> usize {
     (14 + 10 * wave + 2 * wave * wave) as usize
 }
 
+/// Number of sparks in play for an arena.
+pub fn spark_count_for(width: f32, height: f32) -> usize {
+    ((width * height / SPARK_AREA) as usize).clamp(MIN_SPARKS, MAX_SPARKS)
+}
+
 /// How hard shards steer toward the player during `wave`.
 pub fn seek_speed_for(wave: u32) -> f32 {
     (60.0 + 18.0 * wave as f32).min(280.0)
@@ -208,6 +213,9 @@ pub struct World {
     /// Seconds since (re)spawn. Negative means "waiting to spawn".
     pub(crate) age: Vec<f32>,
     spark_start: usize,
+    /// Sparks in play. The pool always has `MAX_SPARKS` slots; how many are
+    /// used depends on the arena at the moment a run starts.
+    spark_count: usize,
     prism_slot: usize,
     shard_start: usize,
     /// Per shard: inside the graze margin since it last entered.
@@ -249,11 +257,11 @@ impl World {
         let mut field = FlowField::new(width, height, FIELD_CELL);
         field.bake(&noise, 0.0);
 
-        let sparks = ((width * height / SPARK_AREA) as usize).clamp(MIN_SPARKS, MAX_SPARKS);
         let shards = SHARD_POOL;
-        let dust = capacity - sparks - 1 - shards;
+        let dust = capacity - MAX_SPARKS - 1 - shards;
         let spark_start = dust;
-        let prism_slot = dust + sparks;
+        let prism_slot = dust + MAX_SPARKS;
+        let spark_count = spark_count_for(width, height);
         let shard_start = prism_slot + 1;
 
         let mut x = Vec::with_capacity(capacity);
@@ -266,7 +274,7 @@ impl World {
             seed_glow.push(rng.next_f32());
             kind.push(if i < spark_start {
                 Kind::Dust
-            } else if i < prism_slot {
+            } else if i < spark_start + spark_count {
                 Kind::Spark
             } else if i == prism_slot {
                 Kind::Prism
@@ -292,6 +300,7 @@ impl World {
             seed_glow,
             age: vec![0.0; capacity],
             spark_start,
+            spark_count,
             prism_slot,
             shard_start,
             graze_inside: vec![false; shards],
@@ -396,8 +405,18 @@ impl World {
             self.vy[i] = 0.0;
             self.age[i] = 0.0;
         }
+        // Counted now, not when the world was made: the window may have been
+        // resized since, and a seeded run must depend only on its size today.
+        self.spark_count = spark_count_for(self.width, self.height);
         for i in self.spark_start..self.prism_slot {
-            self.respawn_spark(i);
+            if i < self.spark_start + self.spark_count {
+                self.kind[i] = Kind::Spark;
+                self.respawn_spark(i);
+            } else {
+                self.kind[i] = Kind::Dormant;
+                self.x[i] = 0.0;
+                self.y[i] = 0.0;
+            }
         }
         self.graze_inside.fill(false);
         self.graze_cooldown.fill(0.0);
@@ -508,7 +527,7 @@ impl World {
     }
 
     pub fn spark_range(&self) -> core::ops::Range<usize> {
-        self.spark_start..self.prism_slot
+        self.spark_start..self.spark_start + self.spark_count
     }
 
     pub fn shard_range(&self) -> core::ops::Range<usize> {
@@ -950,6 +969,14 @@ impl World {
         }
     }
 
+    /// Distance from a point to the farthest corner, plus the shatter band so
+    /// the corner itself is still inside the ring's last step.
+    fn nova_reach(&self, x: f32, y: f32) -> f32 {
+        let dx = x.max(self.width - x);
+        let dy = y.max(self.height - y);
+        (dx * dx + dy * dy).sqrt() + RING_SHATTER_BAND * 2.0
+    }
+
     /// Picking up the prism sets off a nova: a free shockwave large enough to
     /// clear the screen, a full energy bar and a moment of invulnerability.
     fn collect_prism(&mut self) {
@@ -964,7 +991,8 @@ impl World {
         p.energy = MAX_ENERGY;
         p.invulnerable = p.invulnerable.max(NOVA_INVULNERABLE);
         let (x, y, r) = (p.x, p.y, p.radius);
-        self.spawn_ring(x, y, r, NOVA_RADIUS, NOVA_SPEED);
+        let reach = self.nova_reach(x, y);
+        self.spawn_ring(x, y, r, reach, reach / NOVA_TIME);
     }
 
     fn hit_player(&mut self, shard: usize) {
@@ -1158,7 +1186,7 @@ mod tests {
         let w = world();
         assert_eq!(w.len(), 3_000);
         assert!(!w.spark_range().is_empty());
-        assert_eq!(w.spark_range().end, w.prism_slot());
+        assert!(w.spark_range().end <= w.prism_slot());
         assert_eq!(w.prism_slot() + 1, w.shard_range().start);
         assert_eq!(w.shard_range().end, w.len());
         assert_eq!(w.shard_capacity(), SHARD_POOL);
@@ -1588,6 +1616,24 @@ mod tests {
     }
 
     #[test]
+    fn seeded_runs_match_after_a_resize() {
+        // Same arena now, but one window started out smaller. The number of
+        // sparks must follow the arena at the start of the run.
+        let mut a = World::new(1, 1_280.0, 720.0, 3_000);
+        let mut b = World::new(1, 640.0, 480.0, 3_000);
+        b.resize(1_280.0, 720.0);
+        a.start_seeded(7, Mutator::None);
+        b.start_seeded(7, Mutator::None);
+        assert_eq!(a.spark_range(), b.spark_range());
+        for _ in 0..4 {
+            drive(&mut a, 120);
+            drive(&mut b, 120);
+            assert_eq!(gameplay_state(&a), gameplay_state(&b));
+            assert_eq!(gameplay_positions(&a), gameplay_positions(&b));
+        }
+    }
+
+    #[test]
     fn different_daily_seeds_give_different_runs() {
         let mut a = world();
         let mut b = world();
@@ -1712,15 +1758,15 @@ mod tests {
         assert!(
             w.rings()
                 .iter()
-                .any(|r| r.alive && r.max_radius == NOVA_RADIUS)
+                .any(|r| r.alive && r.max_radius > RING_MAX_RADIUS)
         );
         assert_eq!(w.state_buffer()[state::EV_PRISMS], 1.0);
     }
 
     #[test]
     fn nova_sweeps_the_screen_without_skipping_shards() {
-        // A large step moves the nova 50 px at once, wider than the shatter
-        // band; the swept test still has to catch every shard it passes.
+        // A large step moves the nova over 70 px at once, wider than the
+        // shatter band; the swept test still has to catch every shard it passes.
         let mut w = World::new(4, 2_400.0, 2_400.0, 3_000);
         w.start();
         park_shards(&mut w);
@@ -1734,11 +1780,29 @@ mod tests {
             w.x[i] = px + r * a.cos();
             w.y[i] = py + r * a.sin();
         }
-        w.spawn_ring(px, py, PLAYER_RADIUS, NOVA_RADIUS, NOVA_SPEED);
+        let reach = w.nova_reach(px, py);
+        w.spawn_ring(px, py, PLAYER_RADIUS, reach, reach / NOVA_TIME);
         for _ in 0..30 {
             w.step(MAX_DT);
         }
         assert_eq!(w.events().shattered as usize, ids.len());
+    }
+
+    #[test]
+    fn nova_reaches_the_far_corner_of_a_large_screen() {
+        let mut w = World::new(4, 2_560.0, 1_440.0, 3_000);
+        w.start();
+        park_shards(&mut w);
+        w.player.x = 40.0;
+        w.player.y = 40.0;
+        let i = w.shard_range().start;
+        w.kind[i] = Kind::Shard;
+        w.age[i] = 0.1;
+        w.x[i] = 2_550.0;
+        w.y[i] = 1_430.0;
+        w.collect_prism();
+        run(&mut w, NOVA_TIME + 0.1);
+        assert_eq!(w.events().shattered, 1);
     }
 
     // ------------------------------------------------------- v2: grazing
