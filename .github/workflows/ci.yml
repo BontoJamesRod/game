@@ -13,6 +13,7 @@ jobs:
   engine:
     name: Engine (Rust)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - name: Install the toolchain pinned in rust-toolchain.toml
@@ -30,6 +31,9 @@ jobs:
   web:
     name: Web (TypeScript)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@v6
       - name: Install the toolchain pinned in rust-toolchain.toml
@@ -48,6 +52,9 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Read the Playwright version, to pick the matching browsers
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: dist
@@ -57,6 +64,13 @@ jobs:
     name: Browser (${{ matrix.browser }})
     needs: web
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Has the browsers and everything they need, so nothing is installed here.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.web.outputs.playwright }}-noble
+      options: --ipc=host --init
+    env:
+      HOME: /root # Firefox refuses a home folder that belongs to someone else
     strategy:
       fail-fast: false # a failure in one browser says nothing about the others
       matrix:
@@ -69,7 +83,6 @@ jobs:
           cache: npm
       - run: npm install -g npm@11.6.2
       - run: npm ci
-      - run: npx playwright install --with-deps ${{ matrix.browser }}
       - name: Get the build the web job made
         uses: actions/download-artifact@v7
         with:
