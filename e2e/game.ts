@@ -1,9 +1,10 @@
 // Shared fixture: opens the game and reads the engine through the read-only
 // probe that `?debug` exposes (see src/game.ts).
 
+import { isDeepStrictEqual } from 'node:util';
 import { type Locator, type Page, test as base, expect } from '@playwright/test';
 import { Phase, S } from '../src/abi';
-import { toScreen } from '../src/view';
+import { DAILY_ARENA, fitView, toScreen, windowView } from '../src/view';
 
 export { expect, Phase, S };
 
@@ -76,15 +77,25 @@ export class GameDriver {
       .toBeLessThan(within);
   }
 
-  /** Resizes the window and waits for the game to follow, which takes it a frame. */
+  /**
+   * Resizes the window and waits until the game has laid itself out for it.
+   * Browsers announce a resize with the next frame they draw, which can take
+   * a second in software, and counting frames is no use under a fake clock.
+   */
   async resize(width: number, height: number): Promise<void> {
     await this.page.setViewportSize({ width, height });
-    await this.page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height] as const);
-    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const fitted = [windowView(width, height), fitView(width, height, DAILY_ARENA)];
+    await expect
+      .poll(async () => {
+        const view = await this.view();
+        return fitted.some((v) => isDeepStrictEqual(v, view));
+      }, `the game follows the window to ${width}x${height}`)
+      .toBe(true);
   }
 
-  /** Waits out the panel's entrance animation, so that positions are final. */
+  /** Waits for the web fonts and the panel's entrance animation, so that positions are final. */
   async settled(screen: string): Promise<void> {
+    await this.page.evaluate(() => document.fonts.ready.then(() => undefined));
     await this.page
       .locator(`#screen-${screen} .panel`)
       .evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)).then(() => undefined));
