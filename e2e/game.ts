@@ -76,6 +76,13 @@ export class GameDriver {
       .toBeLessThan(within);
   }
 
+  /** Resizes the window and waits for the game to follow, which takes it a frame. */
+  async resize(width: number, height: number): Promise<void> {
+    await this.page.setViewportSize({ width, height });
+    await this.page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height] as const);
+    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+
   /** Waits out the panel's entrance animation, so that positions are final. */
   async settled(screen: string): Promise<void> {
     await this.page
@@ -110,6 +117,23 @@ export class GameDriver {
       }
       return problems;
     });
+  }
+
+  /** What is on the clipboard, pasted by keyboard: pages may not read it in every browser. */
+  async paste(): Promise<string> {
+    const box = await this.page.evaluateHandle(() => {
+      const area = document.createElement('textarea');
+      area.style.cssText = 'position: fixed; inset: 0 auto auto 0;';
+      document.body.append(area);
+      area.focus();
+      return area;
+    });
+    await this.page.keyboard.press('ControlOrMeta+V');
+    const text = await box.evaluate((area) => {
+      area.remove();
+      return area.value;
+    });
+    return text;
   }
 
   stored(key: string): Promise<string | null> {

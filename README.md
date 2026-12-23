@@ -156,7 +156,7 @@ npm run dev
 | `npm run build` | Build the engine, typecheck, and bundle to `dist/` |
 | `npm test` | Build the engine, run the TypeScript and integration tests |
 | `npm run test:engine` | Run the Rust unit tests (`cargo test`) |
-| `npm run test:e2e` | Build, then play the game in Chromium (run `npx playwright install chromium` once first) |
+| `npm run test:e2e` | Build, then play the game in Chromium, Firefox and WebKit (run `npx playwright install` once first). Add `-- --project=firefox` for just one |
 | `npm run bench` | Run the native engine benchmark |
 | `npm run typecheck` | Run `tsc --noEmit` |
 
@@ -180,7 +180,7 @@ npm run dev
   
   They also load **the real compiled `.wasm`** in Node and drive it through the same wrapper the game uses. That checks the ABI contract, the zero-import module, determinism across instances, particle budgets and window sizes, modes, mutators, rebuilding the world, event clearing, bounds and finite state, and growing memory.
 
-- **29 browser tests** ([`e2e/`](e2e)) play the production build in Chromium with Playwright. They read the engine's state through the `?debug` probe and wait on that, not on the clock. They cover:
+- **29 browser tests** ([`e2e/`](e2e)) play the production build with Playwright, each in Chromium, Firefox and WebKit (Safari's engine). They read the engine's state through the `?debug` probe and wait on that, not on the clock. They cover:
   - every mode, from the title screen into a run, and to game over for Classic, Hunter and the daily;
   - mouse, keyboard and gamepad control;
   - the daily playing the same run in three window shapes, and turning on an upright one;
@@ -238,7 +238,7 @@ scripts/build-wasm.mjs  cargo build + copy the module for Vite
 - **Slow devices run in slow motion.** The game takes at most 8 simulation steps per frame. Below 15 frames per second it slows down rather than skipping ahead, which makes a run easier.
 - **Scores are honour-system.** Best scores live in the browser's storage and can be edited there. A public leaderboard would need server-side replay checks.
 - **Menus scroll in very small windows.** They fit phones held sideways, but not windows under about 280 pixels tall, or 320 on the narrowest phones.
-- **Browser tests cover Chromium only.** Firefox, Safari and real phones are not tested automatically.
+- **No tests on real devices.** The browser tests run Chromium, Firefox and WebKit on Linux with software graphics. WebKit is Safari's engine, but not Safari itself, and real phones and graphics cards are not covered.
 
 Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issues/new).
 
@@ -248,7 +248,6 @@ Found something else? [Open an issue](https://github.com/BontoJamesRod/game/issu
 - Use WebAssembly SIMD (`core::arch::wasm32`) in the particle loop.
 - Shareable replays: record the inputs of a daily run and play them back through the deterministic engine.
 - An online daily leaderboard.
-- Run the browser tests in Firefox and WebKit too.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 

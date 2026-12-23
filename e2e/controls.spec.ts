@@ -91,7 +91,7 @@ test('a controller can start, steer, pulse, pause and resume', async ({ game, pa
   await expect(page.locator('.hint-kbm').first()).toBeHidden();
   await game.settled('menu');
   for (const [width, height] of [[844, 390], [740, 331], [800, 500]] as const) {
-    await page.setViewportSize({ width, height }); // a phone in a clip-on controller
+    await game.resize(width, height); // a phone in a clip-on controller
     await expect(page.locator('.hint-pad').first()).toBeVisible();
     expect(await game.layoutProblems('menu'), `controller hints at ${width}x${height}`).toEqual([]);
   }

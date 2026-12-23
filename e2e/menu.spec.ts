@@ -30,7 +30,7 @@ for (const size of WINDOWS) {
     await page.evaluate((day) => {
       for (const key of ['best', 'best:rush', 'best:hunter', `daily:${day}`]) localStorage.setItem(`driftlight:${key}`, '1284500');
     }, WORDIEST_DAY);
-    await page.setViewportSize(size);
+    await game.resize(size.width, size.height);
     await page.reload();
     await expect(game.$('daily-best')).toHaveText('1,284,500');
     await game.settled('menu');

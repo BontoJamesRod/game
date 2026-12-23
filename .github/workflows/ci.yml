@@ -54,9 +54,13 @@ jobs:
           path: dist
 
   browser:
-    name: Browser (Playwright)
+    name: Browser (${{ matrix.browser }})
     needs: web
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # a failure in one browser says nothing about the others
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -65,18 +69,19 @@ jobs:
           cache: npm
       - run: npm install -g npm@11.6.2
       - run: npm ci
-      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
       - name: Get the build the web job made
         uses: actions/download-artifact@v7
         with:
           name: dist
           path: dist
-      - name: Play the game in Chromium
-        run: npx playwright test
+      # Firefox needs a display to draw WebGL without a GPU.
+      - name: Play the game
+        run: xvfb-run -a npx playwright test --project=${{ matrix.browser }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.browser }}
           path: |
             playwright-report
             test-results

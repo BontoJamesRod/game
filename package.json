@@ -1,6 +1,6 @@
 {
   "name": "driftlight",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "An abstract survival game: a Rust/WebAssembly particle simulation rendered with WebGL2.",
   "license": "MIT",

@@ -2,6 +2,16 @@
 
 All notable changes to Driftlight. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.3] - 2026-12-23
+
+### Added
+
+- The browser tests now also run in Firefox and in WebKit, Safari's engine. All three must pass before the site is published.
+
+### Fixed
+
+- Leaving or reloading the page while sound was starting logged an error in Firefox.
+
 ## [0.4.2] - 2026-12-22
 
 ### Changed

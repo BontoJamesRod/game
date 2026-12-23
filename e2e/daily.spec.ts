@@ -15,20 +15,19 @@ test('the card shows the day, its rule and a countdown', async ({ game, page }) 
   await expect(game.$('daily-countdown')).toHaveText('New challenge in 12:00:00');
 });
 
-test('a finished daily can be copied and keeps its own best', async ({ game, page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('a finished daily can be copied and keeps its own best', async ({ game }) => {
   await game.playDailyUntouched();
   await expect(game.$('hud-mode')).toHaveText('Daily · Overcharged');
   await game.expectScreen('over', LONG);
   await expect(game.$('over-mode')).toHaveText(`Daily · ${DAY} · Overcharged`);
   await game.settled('over');
   for (const [width, height] of [[844, 390], [740, 290], [568, 320], [390, 664], [800, 500]] as const) {
-    await page.setViewportSize({ width, height });
+    await game.resize(width, height);
     expect(await game.layoutProblems('over'), `game over at ${width}x${height}`).toEqual([]);
   }
   await game.$('btn-share').click();
   await expect(game.$('btn-share')).toHaveText('Copied');
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const copied = await game.paste();
   expect(copied).toContain(`Driftlight daily ${DAY} · Overcharged`);
   const score = await game.read(S.SCORE);
   expect(copied).toContain(`Score ${score.toLocaleString('en-US')}`);
@@ -89,7 +88,7 @@ test('the run is the same in every window', async ({ browser }) => {
 });
 
 test('an upright window turns the arena, and right is still right', async ({ game, page }) => {
-  await page.setViewportSize({ width: 390, height: 700 });
+  await game.resize(390, 700);
   await game.playDailyUntouched();
   expect((await game.view()).turned).toBe(true);
   const from = await game.playerOnScreen();
@@ -100,8 +99,8 @@ test('an upright window turns the arena, and right is still right', async ({ gam
   await page.mouse.move(120, 200);
   await game.expectPlayerNear(120, 200);
 
-  await page.setViewportSize({ width: 700, height: 390 });
-  await expect.poll(async () => (await game.view()).turned).toBe(false);
+  await game.resize(700, 390);
+  expect((await game.view()).turned).toBe(false);
   await page.keyboard.press('Escape');
   await game.$('btn-quit').click();
   await expect.poll(async () => (await game.view()).arena).toEqual({ width: 700, height: 390 });

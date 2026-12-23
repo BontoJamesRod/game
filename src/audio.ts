@@ -46,7 +46,8 @@ export class Sound {
       this.ctx = new Ctor();
       this.build(this.ctx);
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    // Rejects if the page closes first, or if the browser wants another gesture; the next one retries.
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => undefined);
   }
 
   private build(ctx: AudioContext): void {

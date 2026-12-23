@@ -20,11 +20,24 @@ export default defineConfig({
   reporter: CI ? [['github'], ['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://localhost:${PORT}`,
-    browserName: 'chromium',
     viewport: { width: 800, height: 500 },
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    {
+      name: 'firefox',
+      use: {
+        browserName: 'firefox',
+        // Without a GPU, Firefox needs telling to use software WebGL. On Linux it
+        // also needs a display for that: `xvfb-run npx playwright test`.
+        launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
+      },
+    },
+    // Safari's engine.
+    { name: 'webkit', use: { browserName: 'webkit' } },
+  ],
   webServer: {
     command: `npm run preview -- --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,
